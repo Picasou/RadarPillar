@@ -48,3 +48,6 @@ store/
 
 # Excel 打开时的锁文件
 ~$*
+# tracker SIL C 链源码 symlink (指向外部 aries_tracker 工程, 不入库)
+tracker/aries_tracker
+tracker/cfg/*.sil_report.json

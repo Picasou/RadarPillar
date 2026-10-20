@@ -271,6 +271,8 @@ class CfgVds:
     y_pos_m: float
     z_pos_m: float
     cycle_s: float
+    rotation_rad: float = 0.0   # 传感器水平安装角度 (旧 cfg 写了被 _build 静默丢弃, 现真正生效)
+    oritation: int = 0          # 传感器正反装 (拼写对齐运行时 VDS 结构)
 
 
 @dataclass
@@ -395,6 +397,17 @@ class CfgLog:
 
 
 @dataclass
+class CfgSil:
+    """SIL: C 链回灌配置节"""
+    backend: str = 'ORT'          # ORT | VARTCPU | VART
+    build: int = 1                # run_sil 每次先编译
+    out_suffix: str = '00003'     # C 链输出后缀(00001/00002 为历史 mode 约定)
+    weights_dir: str = ''         # 模型权重目录(空=用 aries 默认)
+    onnx_path: str = ''           # ORT 后端 onnx 路径
+    xmodel_path: str = ''         # VART/VARTCPU 后端 xmodel 路径
+
+
+@dataclass
 class Cfg:
     """配置 - 镜像 cfg.yaml 的 10 大组。"""
     RUN: CfgRun
@@ -408,6 +421,7 @@ class Cfg:
     MANAGER: CfgManager
     VELOCITY: CfgVelocity = field(default_factory=CfgVelocity)
     LOG: CfgLog = field(default_factory=CfgLog)
+    SIL: CfgSil = field(default_factory=CfgSil)
 
     @classmethod
     def get_cfg(cls, path: str) -> 'Cfg':
@@ -423,6 +437,7 @@ class Cfg:
             'VISUAL': CfgVisual, 'METRICS': CfgMetrics,
             'EVALUATE': CfgEvaluate,
             'MANAGER': CfgManager, 'VELOCITY': CfgVelocity, 'LOG': CfgLog,
+            'SIL': CfgSil,
             'vds': CfgVds, 'para': CfgFilterPara,
             'para_kf': CfgFilterParaKf, 'para_abf': dict,
             'para_ekf': dict, 'para_imm': dict,
@@ -578,6 +593,13 @@ class Cfg:
             raise ValueError(f"LOG.level must be 'full'|'slim', got '{self.LOG.level}'")
         if not isinstance(self.LOG.dir, str):
             raise ValueError(f"LOG.dir must be str, got {type(self.LOG.dir).__name__}")
+
+        # SIL
+        if not self.SIL.backend in ('ORT', 'VARTCPU', 'VART'):
+            raise ValueError(f"SIL.backend 必须为 ORT/VARTCPU/VART, got '{self.SIL.backend}'")
+        self._check_int(self.SIL.build, 0, 1, 'SIL.build')
+        if not isinstance(self.SIL.out_suffix, str) or not self.SIL.out_suffix:
+            raise ValueError(f"SIL.out_suffix 必须为非空字符串, got {self.SIL.out_suffix}")
 
         return True
 
