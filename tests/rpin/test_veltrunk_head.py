@@ -1,0 +1,221 @@
+"""RadarNeXtCenterHead2DVelTrunk 契约测试: w(s) 权重函数 + 加权 loss 回归锚点
+(w_min=w_max=1 与旧 loss 逐位一致) + 4-cat target/flip 一致性 + predict 模板填充
++ circle NMS 抑制。CPU 友好, 跑法: python -m pytest tests/rpin/test_veltrunk_head.py -q
+"""
+import os
+import sys
+
+import numpy as np
+import pytest
+import torch
+from easydict import EasyDict
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.abspath(os.path.join(_HERE, '..', '..'))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+from pcdet.models.dense_heads.radarnext_losses import (
+    FastFocalLoss, RegLoss, SpeedWeightedFocalLoss, SpeedWeightedRegLoss, speed_weight)
+
+
+# ---------------------------------------------------------------------------
+# w(s): 单调递增 + 封顶 + 凹性
+# ---------------------------------------------------------------------------
+def test_speed_weight_monotonic_and_cap():
+    vel = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.5, 2.0], [3.0, 4.0], [6.0, 8.0]])
+    w = speed_weight(vel, w_min=0.5, w_max=1.5, v_cap=5.0, gamma=0.7)
+    # s = [0, 1, 2.5, 5, 10] → 封顶后 [0.5, .., .., 1.5, 1.5]
+    assert w[0].item() == pytest.approx(0.5)
+    assert w[3].item() == pytest.approx(1.5)
+    assert w[4].item() == pytest.approx(1.5)          # v_cap 封顶
+    assert torch.all(w[1:] >= w[:-1])                  # 单调不减
+    # 凹性: s=2.5 (半程) 的增量 > 线性一半
+    assert w[2] - w[0] > 0.5 * (w[3] - w[0])
+
+
+def test_speed_weight_zero_speed_floor():
+    w = speed_weight(torch.zeros(3, 2), w_min=0.5, w_max=1.5, v_cap=5.0, gamma=0.7)
+    assert torch.allclose(w, torch.full_like(w, 0.5))  # 静态目标恒 w_min
+
+
+# ---------------------------------------------------------------------------
+# 回归锚点: w_min=w_max=1 时加权 loss ≡ 旧 loss（逐位）
+# ---------------------------------------------------------------------------
+def _rand_reg_inputs(seed=0):
+    g = torch.Generator().manual_seed(seed)
+    B, D, H, W, M = 2, 4, 8, 10, 16
+    output = torch.randn(B, D, H, W, generator=g)
+    target = torch.randn(B, M, D, generator=g)
+    ind = torch.stack([torch.randint(0, H * W, (M,), generator=g) for _ in range(B)])
+    mask = (torch.rand(B, M, generator=g) > 0.3).long()
+    return output, mask, ind, target
+
+
+def test_speed_reg_equivalence_when_unit_weight():
+    output, mask, ind, target = _rand_reg_inputs()
+    old = RegLoss()(output, mask.clone(), ind, target.clone())
+    new = SpeedWeightedRegLoss(w_min=1.0, w_max=1.0)(
+        output, mask.clone(), ind, target.clone())
+    assert torch.equal(old, new)                        # 逐位一致
+
+
+def test_speed_focal_equivalence_when_unit_weight():
+    g = torch.Generator().manual_seed(1)
+    B, C, H, W, M = 2, 3, 6, 6, 12
+    out = torch.sigmoid(torch.randn(B, C, H, W, generator=g)).clamp(1e-4, 1 - 1e-4)
+    hm = (torch.rand(B, C, H, W, generator=g) > 0.95).float()
+    ind = torch.stack([torch.randint(0, H * W, (M,), generator=g) for _ in range(B)])
+    mask = (torch.rand(B, M, generator=g) > 0.3).long()
+    cat = torch.stack([torch.randint(0, C, (M,), generator=g) for _ in range(B)])
+    vel = torch.randn(B, M, 2, generator=g)
+
+    old = FastFocalLoss()(out, hm, ind, mask, cat)
+    new = SpeedWeightedFocalLoss(w_min=1.0, w_max=1.0)(out, hm, ind, mask, cat, vel)
+    assert old.item() == pytest.approx(new.item(), rel=1e-6)
+
+
+def test_speed_reg_weighted_scales_dynamic_up():
+    """动态目标 w>1、静态 w<1: 同误差下加权 loss 介于两组之间且偏动态。"""
+    B, D, H, W, M = 1, 4, 4, 4, 2
+    output = torch.zeros(B, D, H, W)
+    ind = torch.tensor([[0, 1]])
+    mask = torch.ones(B, M).long()
+    # 两目标同误差(target 全 0, pred 全 0 → loss 0)不行; 给 target 非零
+    target = torch.zeros(B, M, D)
+    target[0, 0, 0] = 1.0            # 目标0: 静态 (vel 0)
+    target[0, 1, 0] = 1.0            # 目标1: 动态
+    target[0, 1, 2] = 4.0            # vx=4 → s=4 → w 接近 w_max
+    loss = SpeedWeightedRegLoss(w_min=0.5, w_max=1.5, v_cap=5.0, gamma=0.7)(
+        output, mask, ind, target)
+    # 手工核对: w0=0.5, w1=0.5+1.0*(4/5)^0.7≈1.348
+    w1 = 0.5 + 1.0 * (4.0 / 5.0) ** 0.7
+    manual = (1.0 * 0.5 + 1.0 * w1) / (0.5 + w1 + 1e-4)   # 分母含 epsilon, 同实现
+    assert loss[0].item() == pytest.approx(manual, rel=1e-5)
+
+
+def test_speed_reg_wmin_positive_guard():
+    with pytest.raises(AssertionError):
+        SpeedWeightedRegLoss(w_min=0.0)
+
+
+# ---------------------------------------------------------------------------
+# head: 4-cat target + flip vy 一致性 + predict 模板 + circle NMS
+# ---------------------------------------------------------------------------
+def _vel_head(**overrides):
+    from pcdet.models.dense_heads import RadarNeXtCenterHead2DVelTrunk
+    cfg = EasyDict(dict(
+        NAME='RadarNeXtCenterHead2DVelTrunk',
+        TASKS=[{'num_class': 1, 'class_names': ['Object']}],
+        COMMON_HEADS={'reg': [2, 2], 'vel': [2, 2]},
+        CODE_WEIGHTS=[1.0] * 4,
+        WEIGHT=1.0,
+        OUT_SIZE_FACTOR=2,
+        SHARE_CONV_CHANNEL=64,
+        INIT_BIAS=-2.19,
+        SCORE_THRESHOLD=0.2,
+        NMS_CONFIG=EasyDict(NMS_TYPE='circle', NMS_THRESH=1.3,
+                            NMS_PRE_MAXSIZE=4096, NMS_POST_MAXSIZE=500),
+        MAX_OBJS=50,
+    ))
+    cfg.update(overrides)
+    grid_size = [200, 80, 1]
+    pcr = [0.0, -20.0, -10.0, 200.0, 20.0, 10.0]
+    head = RadarNeXtCenterHead2DVelTrunk(
+        cfg, input_channels=8, num_class=1, class_names=['Object'],
+        grid_size=grid_size, point_cloud_range=pcr)
+    return head
+
+
+def _one_gt(x, y, vx, vy, label=0):
+    """10 列 gt 单目标 [x,y,z,l,w,h,rot,vx,vy,cls(1-based)]。"""
+    return torch.tensor([[x, y, -1.0, 4.0, 2.0, 1.5, 0.3, vx, vy, label + 1]],
+                        dtype=torch.float32)
+
+
+def test_head_targets_4cat_and_flip_consistency():
+    head = _vel_head()
+    head.eval()
+    gt = _one_gt(50.0, 5.0, 2.0, -1.0).unsqueeze(0)          # (1,1,10)
+    hm, ab, ind, msk, ch, cat, gb = head.get_targets(gt)
+    ab0 = ab[0][0, 0]                                        # (4,)
+    assert ab0.shape[-1] == 4
+    assert ab0[2].item() == pytest.approx(2.0)               # vx 直传
+    assert ab0[3].item() == pytest.approx(-1.0)              # vy 直传
+    assert msk[0][0, 0] == 1
+
+    # x 轴镜像(y→-y, vy→-vy, 增强器已同步 vy): Δy 取反 + vy 取反, Δx/vx 不变
+    gt_flip = _one_gt(50.0, -5.0, 2.0, 1.0).unsqueeze(0)
+    _, ab_f, _, msk_f, _, _, _ = head.get_targets(gt_flip)
+    abf = ab_f[0][0, 0]
+    assert abf[0].item() == pytest.approx(ab0[0].item())     # Δx
+    assert abf[1].item() == pytest.approx(-ab0[1].item())    # Δy
+    assert abf[2].item() == pytest.approx(ab0[2].item())     # vx
+    assert abf[3].item() == pytest.approx(-ab0[3].item())    # vy
+
+
+def test_head_rejects_missing_velocity():
+    head = _vel_head()
+    gt8 = torch.tensor([[50.0, 5.0, -1.0, 4.0, 2.0, 1.5, 0.3, 1.0]]).unsqueeze(0)
+    with pytest.raises(ValueError, match='USE_GT_VELOCITY'):
+        head.get_targets(gt8)
+
+
+def test_head_loss_keys_and_base_loss_wiring():
+    """base 配置(无 SPEED_* 键): crit_reg/crit 保持旧类; loss 拆 loc/vel 两键。"""
+    from pcdet.models.dense_heads.radarnext_losses import FastFocalLoss, RegLoss
+    head = _vel_head()
+    assert isinstance(head.crit, FastFocalLoss)
+    assert isinstance(head.crit_reg, RegLoss)
+
+    preds = head.tasks  # 只验 task 头键
+    from pcdet.models.dense_heads.radarnext_center_head_trunk import TrunkSepHead
+    assert isinstance(preds[0], TrunkSepHead)
+
+    # loss_by_feat 冒烟: 随机 preds + 真 gt
+    B, C = 1, 8
+    spatial = torch.randn(B, C, 40, 100)
+    gt = torch.cat([_one_gt(50.0, 5.0, 2.0, -1.0)] * B, dim=0).unsqueeze(0) \
+        if B > 1 else _one_gt(50.0, 5.0, 2.0, -1.0).unsqueeze(0)
+    head.train()
+    batch = {'spatial_features_2d': spatial, 'gt_boxes': gt}
+    head(batch)
+    loss, tb = head.get_loss()
+    assert '0_hm_loss' in tb and '0_loc_loss' in tb and '0_vel_loss' in tb
+    assert torch.isfinite(loss)
+
+
+def test_head_loss_weighted_wiring():
+    """组1/组2 配置: SPEED_* 键注入对应加权 loss 类。"""
+    from pcdet.models.dense_heads.radarnext_losses import (
+        SpeedWeightedFocalLoss, SpeedWeightedRegLoss)
+    head1 = _vel_head(SPEED_REG_WEIGHT=EasyDict(W_MIN=0.5, W_MAX=1.5, V_CAP=5.0, GAMMA=0.7))
+    assert isinstance(head1.crit_reg, SpeedWeightedRegLoss)
+    assert isinstance(head1.crit, FastFocalLoss)
+
+    head2 = _vel_head(SPEED_REG_WEIGHT=EasyDict(W_MIN=0.5, W_MAX=1.5, V_CAP=5.0, GAMMA=0.7),
+                      SPEED_HM_WEIGHT=EasyDict(W_MIN=0.5, W_MAX=1.5, V_CAP=5.0, GAMMA=0.7))
+    assert isinstance(head2.crit_reg, SpeedWeightedRegLoss)
+    assert isinstance(head2.crit, SpeedWeightedFocalLoss)
+
+
+def test_head_predict_xyvxvy_and_global_circle_nms():
+    """eval forward emits only XYVXVY and score, with no class/box fields."""
+    head = _vel_head()
+    head.eval()
+    spatial = torch.randn(1, 8, 40, 100)
+    with torch.no_grad():
+        pred = head({'spatial_features_2d': spatial})['pred_dicts'][0]
+    assert set(pred) == {'pred_xyvxvy', 'pred_scores'}
+    assert pred['pred_xyvxvy'].shape[1] == 4
+    assert pred['pred_scores'].shape[0] == pred['pred_xyvxvy'].shape[0]
+
+
+def test_circle_nms_suppression_semantics():
+    """circle NMS thresh 语义 = 距离平方: 1.5 m 内双峰保 1 个, 2.5 m 外保 2 个。"""
+    from pcdet.models.model_utils.centernet_utils import _circle_nms
+    dets = torch.tensor([[0.0, 0.0, 0.9],
+                         [1.0, 0.0, 0.8],      # 距 1.0 m → 1.0 m² < 1.3 抑制
+                         [2.5, 0.0, 0.7]])     # 距 2.5 m → 6.25 m² > 1.3 保留
+    keep = _circle_nms(dets, min_radius=1.3)
+    assert set(keep.tolist()) == {0, 2}

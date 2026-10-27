@@ -377,32 +377,36 @@ class MsrDataset(DatasetTemplate):
 
     def generate_prediction_dicts(self, batch_dict, pred_dicts, class_names, output_path=None):
         """
-        pred 张量 → KITTI 风格 anno 字典列表: 每帧一份 {name, score, boxes_lidar, location, dimensions, rotation_y, ...}
+        pred 张量 → MSR prediction anno: classless 时只保留 XYVXVY/score,否则走旧 KITTI 兼容格式。
 
-        camera 字段经 boxes_lidar_to_pseudo_camera 免 calib 轴变换填入(供 kitti eval 内核);
-        alpha=-10 关 AOS,bbox=0(无图像,不适用);output_path 给定时逐帧落盘 pk。
+        classless schema 不包含 name、pred_labels、尺寸、朝向或 IoU 所需字段。
         """
-        def get_template_prediction(num_samples):
-            ret_dict = {
-                'name': np.zeros(num_samples), 'alpha': np.full(num_samples, -10.),
-                'bbox': np.zeros([num_samples, 4]), 'dimensions': np.zeros([num_samples, 3]),
-                'location': np.zeros([num_samples, 3]), 'rotation_y': np.zeros(num_samples),
-                'score': np.zeros(num_samples), 'boxes_lidar': np.zeros([num_samples, 7]),
-            }
-            return ret_dict
+        class_agnostic = bool(self.dataset_cfg.get('CLASS_AGNOSTIC', False))
 
         def generate_single_sample_dict(box_dict):
+            if class_agnostic:
+                pred_xyvxvy = box_dict['pred_xyvxvy'].detach().cpu().numpy()
+                pred_scores = box_dict['pred_scores'].detach().cpu().numpy()
+                pred_dict = {
+                    'frame_id': None,
+                    'pred_xyvxvy': pred_xyvxvy.astype(np.float32, copy=False),
+                    'score': pred_scores.astype(np.float32, copy=False),
+                }
+                return pred_dict
+
             pred_scores = box_dict['pred_scores'].cpu().numpy()
             pred_boxes = box_dict['pred_boxes'].cpu().numpy()
             pred_labels = box_dict['pred_labels'].cpu().numpy()
-            pred_dict = get_template_prediction(pred_scores.shape[0])
+            pred_dict = {
+                'name': np.zeros(len(pred_scores)), 'alpha': np.full(len(pred_scores), -10.),
+                'bbox': np.zeros([len(pred_scores), 4]), 'dimensions': np.zeros([len(pred_scores), 3]),
+                'location': np.zeros([len(pred_scores), 3]), 'rotation_y': np.zeros(len(pred_scores)),
+                'score': pred_scores, 'boxes_lidar': pred_boxes,
+            }
             if pred_scores.shape[0] == 0:
                 return pred_dict
-
             location, dimensions, rotation_y = boxes_lidar_to_pseudo_camera(pred_boxes)
             pred_dict['name'] = np.array([self.msr_class_label[n] for n in class_names])[pred_labels - 1]
-            pred_dict['score'] = pred_scores
-            pred_dict['boxes_lidar'] = pred_boxes
             pred_dict['location'] = location
             pred_dict['dimensions'] = dimensions
             pred_dict['rotation_y'] = rotation_y
@@ -422,11 +426,13 @@ class MsrDataset(DatasetTemplate):
 
     def evaluation(self, det_annos, class_names, **kwargs):
         """
-        全集聚合 det_annos vs GT annos → AP/mAP + 工作点漏检/误检率: 逐类 BEV/3D IoU 匹配,返回 (result_str, result_dict)
-
-        GT 侧从 msr_infos annos 的 gt_boxes_lidar 轴变换成 camera 格式,det 同变换,
-        调 kitti_object_eval_python.get_msr_eval_result(阈值 Car/Truck BEV0.5·3D0.25, Ped/Cyc 0.25/0.25)。
+        MSR evaluation: center-distance protocol for classless models, legacy IoU otherwise.
         """
+        eval_metric = kwargs.get('eval_metric', '')
+        if eval_metric in ('center_distance', 'msr_distance', 'distance_only'):
+            from .msr_center_eval import evaluate_msr_center_distance
+            thresholds = self.dataset_cfg.get('CENTER_DISTANCE_THRESHOLDS_M', [0.5, 1.0, 2.0])
+            return evaluate_msr_center_distance(self.msr_infos, det_annos, thresholds)
         if 'annos' not in self.msr_infos[0].keys():
             return None, {}
 

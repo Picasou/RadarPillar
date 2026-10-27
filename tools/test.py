@@ -155,7 +155,10 @@ def eval_single_ckpt(model, test_loader, args, eval_output_dir, logger, epoch_id
     try:
         log_eval = sorted(eval_output_dir.glob('log_eval_*.txt'))
         summary_str = log_eval[-1].read_text(errors='ignore') if log_eval else ''
-        results = {'ret_dict': {k: float(v) for k, v in (ret_dict or {}).items()},
+        results = {'protocol': 'msr_center_distance_v1' if cfg.MODEL.POST_PROCESSING.EVAL_METRIC in ('center_distance', 'msr_distance', 'distance_only') else 'legacy',
+                   'class_agnostic': cfg.MODEL.POST_PROCESSING.EVAL_METRIC in ('center_distance', 'msr_distance', 'distance_only'),
+                   'iou_used': cfg.MODEL.POST_PROCESSING.EVAL_METRIC not in ('center_distance', 'msr_distance', 'distance_only'),
+                   'ret_dict': {k: float(v) for k, v in (ret_dict or {}).items()},
                    'summary_str': summary_str, 'epoch_id': str(epoch_id)}
         (eval_output_dir / 'results.json').write_text(
             json.dumps(results, indent=2, ensure_ascii=False))
@@ -234,7 +237,10 @@ def repeat_eval_ckpt(model, test_loader, args, eval_output_dir, logger, ckpt_dir
         try:
             log_eval = sorted(cur_result_dir.glob('log_eval_*.txt'))
             summary_str = log_eval[-1].read_text(errors='ignore') if log_eval else ''
-            results = {'ret_dict': {k: float(v) for k, v in (tb_dict or {}).items()},
+            results = {'protocol': 'msr_center_distance_v1' if cfg.MODEL.POST_PROCESSING.EVAL_METRIC in ('center_distance', 'msr_distance', 'distance_only') else 'legacy',
+                       'class_agnostic': cfg.MODEL.POST_PROCESSING.EVAL_METRIC in ('center_distance', 'msr_distance', 'distance_only'),
+                       'iou_used': cfg.MODEL.POST_PROCESSING.EVAL_METRIC not in ('center_distance', 'msr_distance', 'distance_only'),
+                       'ret_dict': {k: float(v) for k, v in (tb_dict or {}).items()},
                        'summary_str': summary_str, 'epoch_id': str(cur_epoch_id)}
             (cur_result_dir / 'results.json').write_text(
                 json.dumps(results, indent=2, ensure_ascii=False))

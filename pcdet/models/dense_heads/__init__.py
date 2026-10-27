@@ -18,6 +18,7 @@ from .radarnext_center_head_2d_narrow import RadarNeXtCenterHead2DNarrow
 from .radarnext_center_head_2d_merged import RadarNeXtCenterHead2DMerged
 from .radarnext_center_head_2d_trunk import RadarNeXtCenterHead2DTrunk
 from .radarnext_center_head_2d_trunk_vel import RadarNeXtCenterHead2DTrunkVel
+from .radarnext_center_head_2d_vel_trunk import RadarNeXtCenterHead2DVelTrunk
 from .radarpillar_anchor_head_single import RadarPillarAnchorHeadSingle
 from .radarpillar_center_head import RadarPillarCenterHead
 
@@ -47,6 +48,7 @@ __all__ = {
     'RadarNeXtCenterHead2DMerged': RadarNeXtCenterHead2DMerged,
     'RadarNeXtCenterHead2DTrunk': RadarNeXtCenterHead2DTrunk,
     'RadarNeXtCenterHead2DTrunkVel': RadarNeXtCenterHead2DTrunkVel,
+    'RadarNeXtCenterHead2DVelTrunk': RadarNeXtCenterHead2DVelTrunk,
     'RadarPillarAnchorHeadSingle': RadarPillarAnchorHeadSingle,
     'RadarPillarCenterHead': RadarPillarCenterHead,
     # 移植（第一批）

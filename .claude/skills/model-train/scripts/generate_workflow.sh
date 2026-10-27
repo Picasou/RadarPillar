@@ -126,6 +126,9 @@ CONCLUSION="${SKILL_DIR}/scripts/make_conclusion.py"
 REPORT_TPL="${SKILL_DIR}/实验报告模板.md"
 
 export PYTHONNOUSERSITE=1
+# 训练超参落到 workflow 环境变量 → _full.sh 的 ${EPOCHS:-80}/${BS:-8} 读取
+export EPOCHS=__EPOCHS__
+export BS=__BS__
 
 FULL_SCRIPTS=(
 __TASKS_LINES__
@@ -186,6 +189,8 @@ sed -i \
     -e "s#__WF_FILENAME__#workflow_${TASK#train-}.sh#g" \
     -e "s#__DATASET__#$DATASET#g" \
     -e "s#__MAX_RETRY__#$MAX_RETRY#g" \
+    -e "s#__EPOCHS__#$EPOCHS#g" \
+    -e "s#__BS__#$BS#g" \
     -e "s#__GEN_TIME__#$(date '+%F %T')#g" \
     -e "s#__SKILL_DIR__#$SKILL_DIR#g" \
     -e "s#__ROOT__#$ROOT#g" \

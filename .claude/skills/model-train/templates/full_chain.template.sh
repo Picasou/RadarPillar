@@ -8,6 +8,9 @@ set -uo pipefail
 # 工程根 = skill 路径推 (.tmp/model-train/<task>/ 上 4 级)
 cd "$(dirname "$0")/../../.."   # .tmp/model-train/<task>/ -> 仓库根
 export PYTHONNOUSERSITE=1
+# protobuf>=4 与 tensorboardX 的 *_pb2.py 不兼容 (Descriptors cannot be created directly)
+# → 强制纯 Python 实现, 否则 train.py import tensorboardX 即崩
+export PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
 
 # === conda 自探测 ===
 if command -v conda >/dev/null 2>&1; then
@@ -133,20 +136,33 @@ for ep in $(seq $START_EPOCH $EPOCHS); do
         --output_root "$OUTPUT_ROOT" 2>&1 | tee "${LOG_DIR}/eval_ep${ep}.log" || true
 done
 
-# === step 3: pickbest (max + median 双落; 口径=2D/BEV mean, 2DNoZ 系 3D AP 恒 0 勿用) ===
+# === step 3: pickbest (max + median 双落)
+#   口径分三种, 互斥:
+#     classless 中心距 (center/* 键): score = recall@1m − velocity_angle_mae_deg/360
+#       → 复合分: 定位召回与速度质量同时计入, 检出好但速度差的模型不会被误选为 best
+#     BEV (2D 语义): 全部 *_bev/moderate_R40 均值 (2DNoZ 系 3D AP 恒 0 勿用)
+#     3D 兜底: Car_3d/moderate_R40
+# ===
 START_EPOCH="$START_EPOCH" OUTPUT_ROOT="$OUTPUT_ROOT" python3 <<'PY'
 import os, re, shutil
 from pathlib import Path
 start_epoch = int(os.environ['START_EPOCH'])
 out = Path(os.environ['OUTPUT_ROOT'])
 BEV_RE = re.compile(r'^[A-Za-z]+_bev/moderate_R40$')
-R3D_RE = re.compile(r'^[A-Za-z]+_3d/moderate_R40$')
 
 def bev_mean(ret):
     """2D 口径: 全部 *_bev/moderate_R40 均值 (4 类齐全即 2D mAP)。无 bev → None。"""
     vals = [v for k, v in ret.items()
             if BEV_RE.match(k) and isinstance(v, (int, float))]
     return sum(vals) / len(vals) if vals else None
+
+def center_score(ret):
+    """classless 中心距复合分: recall@1m − 速度角 MAE(deg)/360。缺键 → None。"""
+    recall = ret.get('center/1m_recall')
+    angle = ret.get('center/1m_velocity_angle_mae_deg')
+    if not isinstance(recall, (int, float)) or not isinstance(angle, (int, float)):
+        return None
+    return float(recall) - float(angle) / 360.0
 
 def car3d(ret):
     for k, v in ret.items():
@@ -163,9 +179,11 @@ for r in (out / 'eval').rglob('results.json'):
     try:
         import json
         ret = json.loads(r.read_text(encoding='utf-8', errors='ignore')).get('ret_dict', {})
-        score = bev_mean(ret)
+        score = center_score(ret)      # classless 优先
         if score is None:
-            score = car3d(ret)          # 兜底: 无 bev 键时退 3D Car
+            score = bev_mean(ret)      # 2D 语义口径
+        if score is None:
+            score = car3d(ret)         # 兜底: 无 bev 键时退 3D Car
         if score is not None:
             results.append((float(score), ep))
     except Exception: pass

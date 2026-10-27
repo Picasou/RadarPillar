@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools' / 'scripts'
 SEM_COLOR = {
     'Car': '#f1c40f', 'Cyclist': '#7cb342', 'Pedestrian': '#d63ee0',
     'Truck': '#00b3a4', 'Vehicle': '#00897b', 'StaticObject': '#8e44ad',
+    'Object': '#00b3ff',   # classless 头专用: 与全部语义类色相区分
 }
 INK, INK2, MUTED, GRID = '#0b0b0b', '#52514e', '#898781', '#e1e0d9'
 DIV_BLUE, DIV_GRAY, DIV_RED = '#2a78d6', '#f0efec', '#e34948'  # diverging 蓝↔灰↔红
@@ -119,17 +120,27 @@ def plot_frame(ds, sid, split, out_dir, color_by='doppler_gnd', pred=None,
     # (原粗虚线 2.8: v3 小模板框在像素尺度上 dash 间隙碎裂成双影, 2026-09-29 隔离实验后改实线)
     n_pred = 0
     if pred is not None:
-        cls_names = list(getattr(ds, 'class_names', []))   # cfg CLASS_NAMES, 槽位序即 label-1
-        for b, lb, sc_ in zip(pred.get('pred_boxes', []),
-                              pred.get('pred_labels', []),
-                              pred.get('pred_scores', [])):
-            li = int(lb)
-            n = cls_names[li - 1] if 0 < li <= len(cls_names) else str(li)
-            n = ds.msr_class_label.get(str(n), str(n))
-            color = SEM_COLOR.get(n, '#eda100')
-            draw_box_bev(ax_pred, b, color, linestyle='-', linewidth=2.2,
-                         zorder=4, swap_xy=True, facecolor=color, alpha=0.25)
-            n_pred += 1
+        if 'pred_xyvxvy' in pred:
+            # classless 头: 只出 [x, y, vx, vy], 无语义/尺寸/朝向 → 2×2 模板框 + 固定 'Object' 色
+            color = SEM_COLOR.get('Object', '#eda100')
+            for xyvxvy in pred['pred_xyvxvy']:
+                x, y = float(xyvxvy[0]), float(xyvxvy[1])
+                box = np.array([x, y, 0.0, 2.0, 2.0, 0.0, 0.0], dtype=np.float32)
+                draw_box_bev(ax_pred, box, color, linestyle='-', linewidth=2.2,
+                             zorder=4, swap_xy=True, facecolor=color, alpha=0.25)
+                n_pred += 1
+        else:
+            cls_names = list(getattr(ds, 'class_names', []))   # cfg CLASS_NAMES, 槽位序即 label-1
+            for b, lb, sc_ in zip(pred.get('pred_boxes', []),
+                                  pred.get('pred_labels', []),
+                                  pred.get('pred_scores', [])):
+                li = int(lb)
+                n = cls_names[li - 1] if 0 < li <= len(cls_names) else str(li)
+                n = ds.msr_class_label.get(str(n), str(n))
+                color = SEM_COLOR.get(n, '#eda100')
+                draw_box_bev(ax_pred, b, color, linestyle='-', linewidth=2.2,
+                             zorder=4, swap_xy=True, facecolor=color, alpha=0.25)
+                n_pred += 1
 
     # 航迹框(ax_pred, mod=2 全链路): 同款细实线 + 框旁航迹 ID(与 pred 互斥使用)
     n_trk = 0
@@ -176,6 +187,9 @@ def plot_frame(ds, sid, split, out_dir, color_by='doppler_gnd', pred=None,
     # 图例: 本数据集类表槽位色(ds.class_names 语义化), 面板外共享一份(figure 底部), 不遮挡目标; title 带各自目标数
     sem_slots = [ds.msr_class_label.get(str(k), str(k))
                  for k in getattr(ds, 'class_names', ['1', '2', '4', '5'])]
+    if pred is not None and 'pred_xyvxvy' in pred:
+        # classless: pred 只有 'Object' 一色, GT 仍按语义类上色 → 图例需两者都列
+        sem_slots = list(dict.fromkeys(list(names) + ['Object']))
     class_handles = [Line2D([0], [0], color=SEM_COLOR.get(s, '#eda100'), linewidth=2,
                             label=s)
                      for s in dict.fromkeys(sem_slots)]

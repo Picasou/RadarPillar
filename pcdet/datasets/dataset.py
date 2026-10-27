@@ -114,9 +114,13 @@ class DatasetTemplate(torch_data.Dataset):
                 voxel_num_points: optional (num_voxels)
                 ...
         """
+        class_agnostic = bool(self.dataset_cfg.get('CLASS_AGNOSTIC', False))
         if self.training:
             assert 'gt_boxes' in data_dict, 'gt_boxes should be provided for training'
-            gt_boxes_mask = np.array([n in self.class_names for n in data_dict['gt_names']], dtype=np.bool_)
+            # Classless MSR path keeps every raw label (including 0/3); the
+            # head receives one objectness channel and never reads this id.
+            gt_boxes_mask = np.ones(len(data_dict['gt_names']), dtype=np.bool_) if class_agnostic \
+                else np.array([n in self.class_names for n in data_dict['gt_names']], dtype=np.bool_)
 
             data_dict = self.data_augmentor.forward(
                 data_dict={
@@ -129,10 +133,15 @@ class DatasetTemplate(torch_data.Dataset):
                 return self.__getitem__(new_index)
 
         if data_dict.get('gt_boxes', None) is not None:
-            selected = common_utils.keep_arrays_by_name(data_dict['gt_names'], self.class_names)
+            if class_agnostic:
+                selected = np.arange(len(data_dict['gt_names']), dtype=np.int64)
+            else:
+                selected = common_utils.keep_arrays_by_name(data_dict['gt_names'], self.class_names)
             data_dict['gt_boxes'] = data_dict['gt_boxes'][selected]
             data_dict['gt_names'] = data_dict['gt_names'][selected]
-            gt_classes = np.array([self.class_names.index(n) + 1 for n in data_dict['gt_names']], dtype=np.int32)
+            # Keep one framework placeholder id; classless heads ignore it.
+            gt_classes = np.ones(len(data_dict['gt_names']), dtype=np.int32) if class_agnostic \
+                else np.array([self.class_names.index(n) + 1 for n in data_dict['gt_names']], dtype=np.int32)
             gt_boxes = np.concatenate((data_dict['gt_boxes'], gt_classes.reshape(-1, 1).astype(np.float32)), axis=1)
             data_dict['gt_boxes'] = gt_boxes
 

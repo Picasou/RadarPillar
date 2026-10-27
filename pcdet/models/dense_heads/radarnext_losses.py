@@ -130,6 +130,87 @@ class RegLoss(nn.Module):
 
 
 # --------------------------------------------------------------------------- #
+# Speed-weighted variants (动态目标加权: 方案1=L1 加权, 方案2=focal pos 加权)  #
+# --------------------------------------------------------------------------- #
+def speed_weight(vel, w_min, w_max, v_cap, gamma):
+    """速度→权重: w(s) = w_min + (w_max−w_min)·(min(s,v_cap)/v_cap)^γ, s=‖vx,vy‖₂。
+
+    凹函数增长(gamma<1)、s≥v_cap 封顶 w_max；方案1/方案2 复用同一函数。
+    """
+    speed = vel.pow(2).sum(-1).sqrt()
+    base = (speed.clamp(max=v_cap) / v_cap).pow(gamma)
+    return w_min + (w_max - w_min) * base
+
+
+class SpeedWeightedRegLoss(nn.Module):
+    """逐目标速度加权 L1（方案1）: pos 项乘 w(s)，归一化分母改 w.sum()。
+
+    Args (forward):
+        output (Tensor): B x 4 x H x W（4-cat: Δx, Δy, vx, vy）
+        mask (Tensor):   B x max_objects
+        ind (Tensor):    B x max_objects
+        target (Tensor): B x max_objects x 4
+    Note:
+        w_min 必须 >0（类 7 静态障碍物恒 0 速, 否则 x/y 回归零梯度）;
+        w_min=w_max=1 时与 RegLoss 逐位一致（tests 回归锚点）;
+        分母 w.sum() 防动态目标密集帧 loss 膨胀导致 lr 失稳。
+    """
+
+    def __init__(self, w_min=0.5, w_max=1.5, v_cap=5.0, gamma=0.7):
+        super(SpeedWeightedRegLoss, self).__init__()
+        assert w_min > 0, 'w_min must be > 0 (static objects need nonzero grad)'
+        self.w_min, self.w_max = float(w_min), float(w_max)
+        self.v_cap, self.gamma = float(v_cap), float(gamma)
+
+    def forward(self, output, mask, ind, target):
+        # 4-cat 布局 [Δx, Δy, vx, vy] → vel 恒取 2:4
+        pred = _transpose_and_gather_feat(output, ind)
+        mask = mask.float().unsqueeze(2)
+        target[torch.isnan(target)] = pred[torch.isnan(target)].clone().detach()
+        w = speed_weight(target[..., 2:4], self.w_min, self.w_max,
+                         self.v_cap, self.gamma) * mask.squeeze(2)   # (B, M)
+        loss = F.l1_loss(pred, target, reduction='none')
+        # 先逐元素除再 sum(与旧 RegLoss 同舍入序, w_min=w_max=1 时逐位一致)
+        loss = (loss * w.unsqueeze(2) / (w.sum() + 1e-4)).transpose(2, 0).sum(2).sum(1)
+        return loss
+
+
+class SpeedWeightedFocalLoss(nn.Module):
+    """focal pos 项速度加权（方案2）: pos ×w(s)，neg 项不动，分母 w.sum()。
+
+    Args (forward): 同 FastFocalLoss 外加
+        vel (Tensor): B x max_objects x 2 GT vx,vy（target 的 2:4 切片）
+    Note:
+        pos 项只读 ind/cat/mask（峰位/类别/有效性）不读 heatmap 值, w 仅作
+        梯度系数可 >1；w_min=w_max=1 时与 FastFocalLoss 逐位一致。
+    """
+
+    def __init__(self, w_min=0.5, w_max=1.5, v_cap=5.0, gamma=0.7):
+        super(SpeedWeightedFocalLoss, self).__init__()
+        self.w_min, self.w_max = float(w_min), float(w_max)
+        self.v_cap, self.gamma = float(v_cap), float(gamma)
+
+    def forward(self, out, target, ind, mask, cat, vel):
+        mask = mask.float()
+        gt = torch.pow(1 - target, 4)
+        gt = gt.to(out.device)
+        neg_loss = torch.pow(out, 2) * gt * torch.log(1 - out)
+        neg_loss = neg_loss.sum()
+
+        pos_pred_pix = _transpose_and_gather_feat(out, ind)  # B x M x C
+        cat = cat.to(pos_pred_pix.device)
+        pos_pred = pos_pred_pix.gather(2, cat.unsqueeze(2))  # B x M
+        mask = mask.to(pos_pred.device)
+        w = speed_weight(vel, self.w_min, self.w_max,
+                         self.v_cap, self.gamma) * mask       # (B, M)
+        pos_loss = torch.log(pos_pred) * torch.pow(1 - pos_pred, 2) * w.unsqueeze(2)
+        pos_loss = pos_loss.sum()
+        if w.sum() == 0:
+            return -neg_loss
+        return -(pos_loss + neg_loss) / w.sum()
+
+
+# --------------------------------------------------------------------------- #
 # 2D corner helper used by bbox3d_overlaps_diou (verbatim port)               #
 # --------------------------------------------------------------------------- #
 def center_to_corner2d(center, dim):

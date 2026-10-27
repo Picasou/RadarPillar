@@ -46,6 +46,7 @@ def main():
             print(f'[conclusion] 跳过 {s}: {e}', file=sys.stderr)
             continue
         r40 = d.get('map_r40') or {}
+        cd = d.get('center_distance') or {}
         rows.append({
             'folder': d.get('folder', s.parent.name),
             'tag': d.get('tag', ''),
@@ -57,6 +58,15 @@ def main():
             'flops': d.get('flops_g'),
             'status': d.get('status', ''),
             'note': d.get('note', ''),
+            'classless': bool(cd),
+            'cd_score': cd.get('composite_score'),
+            'cd_r1': cd.get('1m_recall'),
+            'cd_p1': cd.get('1m_precision'),
+            'cd_ang': cd.get('1m_velocity_angle_mae_deg'),
+            'cd_vel': cd.get('1m_velocity_l2_mae_mps'),
+            'cd_r05': cd.get('0.5m_recall'),
+            'cd_r2': cd.get('2m_recall'),
+            'cd_fp2': cd.get('2m_fp'),
         })
 
     lines = []
@@ -70,6 +80,24 @@ def main():
             f"| {r['folder']} | {r['tag']} | {fmt(r['mean'])} | {fmt(r['car'])} | "
             f"{fmt(r['ped'])} | {fmt(r['cyc'])} | {fmt(r['params'])} | {fmt(r['flops'])} | {r['status']} |"
         )
+
+    # classless 中心距口径：独立小表（与上表 mAP 互斥，勿混读）
+    cd_rows = [r for r in rows if r['classless']]
+    if cd_rows:
+        lines.append('\n## classless 中心距口径 (composite = recall@1m − 速度角MAE/360)\n')
+        lines.append('| 实验 | tag | composite | R@0.5m | R@1m | P@1m | R@2m | FP@2m | 速度角MAE(deg) | 速度L2(m/s) |')
+        lines.append('|---|---|---|---|---|---|---|---|---|---|')
+        for r in sorted(cd_rows, key=lambda x: -(x['cd_score'] or -1)):
+            lines.append(
+                f"| {r['folder']} | {r['tag']} | {fmt(r['cd_score'], '{:.4f}')} | "
+                f"{fmt(r['cd_r05'])} | {fmt(r['cd_r1'])} | {fmt(r['cd_p1'])} | "
+                f"{fmt(r['cd_r2'])} | {fmt(r['cd_fp2'])} | {fmt(r['cd_ang'], '{:.2f}')} | "
+                f"{fmt(r['cd_vel'], '{:.3f}')} |"
+            )
+        best_cd = max(cd_rows, key=lambda x: x['cd_score'] if x['cd_score'] is not None else -1)
+        lines.append('\n## 最优 (按 classless composite)\n')
+        lines.append(f"**{best_cd['folder']}** (tag={best_cd['tag']}): composite={fmt(best_cd['cd_score'], '{:.4f}')}, "
+                     f"R@1m={fmt(best_cd['cd_r1'])}, 速度角MAE={fmt(best_cd['cd_ang'], '{:.2f}')}deg")
 
     done = [r for r in rows if r['mean'] is not None]
     if done:

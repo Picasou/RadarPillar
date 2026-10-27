@@ -230,11 +230,13 @@ def _make_locked(output_root, dataset, tag, name, cfg_path, model,
     seed, optimizer_str = _extract_seed_opt(cfg_path)
 
     # ── 6. 写 README.md 骨架（LLM 后续填主观段）────────────────
+    center_metrics = _extract_center_metrics(eval_results_src)
     _write_readme_skeleton(resbag_dir / "README.md",
                             name=name, dataset=dataset, tag=tag,
                             model=model, best_epoch=best_epoch,
                             last_epoch=last_epoch,
                             map_r40=map_r40,
+                            center_metrics=center_metrics,
                             params_m=params_m, flops_g=flops_g,
                             commit=commit,
                             has_best=has_best, has_partial=has_partial)
@@ -265,6 +267,8 @@ def _make_locked(output_root, dataset, tag, name, cfg_path, model,
         "note": note or (f"best.pth=ep{best_epoch}" if best_epoch else
                        "best.pth missing"),
     }
+    if center_metrics is not None:
+        store_data["center_distance"] = center_metrics
     if store_data["status"] != "done":
         _log(f"status={store_data['status']}（详见 index.yaml）", "WARN")
 
@@ -375,6 +379,35 @@ def _extract_map(eval_results_src: Path | None) -> dict:
     return {**out, "mean": out["mean"]}
 
 
+def _extract_center_metrics(eval_results_src: Path | None) -> dict | None:
+    """classless 中心距指标：读 ret_dict 的 center/* 键。语义模型 → None。"""
+    if eval_results_src is None or not eval_results_src.exists():
+        return None
+    try:
+        import json
+        d = json.loads(eval_results_src.read_text(encoding="utf-8"))
+        ret = d.get("ret_dict", {})
+        if not any(k.startswith("center/") for k in ret):
+            return None
+        out = {}
+        for th in ("0.5m", "1m", "2m"):
+            for metric in ("precision", "recall", "fp", "fn", "tp",
+                           "mean_distance_m", "velocity_l2_mae_mps",
+                           "velocity_angle_mae_deg"):
+                key = f"center/{th}_{metric}"
+                if key in ret:
+                    out[f"{th}_{metric}"] = round(float(ret[key]), 4)
+        # 复合分 = recall@1m − 速度角 MAE(deg)/360（与 pickbest 同口径）
+        r1 = out.get("1m_recall")
+        ang = out.get("1m_velocity_angle_mae_deg")
+        if r1 is not None and ang is not None:
+            out["composite_score"] = round(r1 - ang / 360.0, 4)
+        return out or None
+    except Exception as e:
+        _log(f"读 center 指标失败：{type(e).__name__}: {e}", "WARN")
+        return None
+
+
 def _best_epoch_from_eval_max_mAP(eval_root: Path, candidate_eps: list) -> int | None:
     """byte-match 多解时，扫描所有 results.json 找 pickbest 口径（moderate_R40 mean/cyclist）的 max。"""
     import json
@@ -397,9 +430,15 @@ def _best_epoch_from_eval_max_mAP(eval_root: Path, candidate_eps: list) -> int |
             ped = ret.get("Pedestrian_3d/moderate_R40")
             cyc = ret.get("Cyclist_3d/moderate_R40")
             valid = [v for v in (car, ped, cyc) if v is not None]
-            if len(valid) != 3:
-                continue
-            score = sum(valid) / 3
+            if len(valid) == 3:
+                score = sum(valid) / 3
+            else:
+                # classless 中心距: 复合分 recall@1m − 速度角 MAE/360
+                r1 = ret.get("center/1m_recall")
+                ang = ret.get("center/1m_velocity_angle_mae_deg")
+                if not isinstance(r1, (int, float)) or not isinstance(ang, (int, float)):
+                    continue
+                score = float(r1) - float(ang) / 360.0
             if score > best[1]:
                 best = (ep, score)
         except Exception:
@@ -475,6 +514,7 @@ def _write_readme_skeleton(path: Path, **ctx):
         f"- best epoch：{ctx.get('best_epoch')}",
         f"- 末 epoch：{ctx.get('last_epoch')}",
         f"- map_r40：{ctx.get('map_r40')}",
+        f"- 中心距指标：{ctx.get('center_metrics')}",
         f"- 参数量 / 计算量：{ctx.get('params_m')} M / {ctx.get('flops_g')} GFLOPs",
         f"- commit：{ctx.get('commit')}",
         "",
