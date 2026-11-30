@@ -25,6 +25,8 @@ class PillarAttentionVectorized(nn.Module):
         """
         features = batch_dict['pillar_features']
         coords = batch_dict['voxel_coords']
+        if features.numel() == 0:
+            return batch_dict
         batch_size = int(batch_dict['batch_size'])
         order = torch.argsort(coords[:, 0])
         sorted_coords = coords[order]
@@ -38,7 +40,11 @@ class PillarAttentionVectorized(nn.Module):
         gather = gather.clamp(max=max(sorted_features.shape[0] - 1, 0))
         padded = sorted_features[gather]
         x = self.pre_mlp(padded)
-        x = self.norm1(x + self.attn(x, x, x, key_padding_mask=~valid)[0])
+        # 空样本(0 pillar)整行被 pad, softmax 全 -inf 会出 NaN 并经反向污染梯度;
+        # 给这类样本放开第 0 个 slot 作占位, 其输出稍后被 valid 丢弃, 不影响真实 pillar
+        attn_mask = ~valid
+        attn_mask[attn_mask.all(dim=1), 0] = False
+        x = self.norm1(x + self.attn(x, x, x, key_padding_mask=attn_mask)[0])
         x = self.norm2(x + self.ffn(x))
         restored = x[valid]
         inverse = torch.empty_like(order)

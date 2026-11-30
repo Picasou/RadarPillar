@@ -11,9 +11,11 @@ class TransformCenterHead(RadarNeXtCenterHead2DVelTrunk):
 
     def get_targets(self, gt_boxes_full):
         """
-        GT ownership: keep only centers in this branch's left-closed/right-open core range.
+        GT 归属: 中心 (x,y) 落在本支核心区(左闭右开)内的目标才作正样本, 其余置零。
         """
-        owned = (gt_boxes_full[..., 0] >= self.core_range[0]) & (gt_boxes_full[..., 0] < self.core_range[3])
+        centers = gt_boxes_full[..., :2]
+        owned = ((centers[..., 0] >= self.core_range[0]) & (centers[..., 0] < self.core_range[3]) &
+                 (centers[..., 1] >= self.core_range[1]) & (centers[..., 1] < self.core_range[4]))
         filtered = torch.where(owned.unsqueeze(-1), gt_boxes_full, torch.zeros_like(gt_boxes_full))
         return super().get_targets(filtered)
 
