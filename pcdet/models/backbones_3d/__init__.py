@@ -1,5 +1,6 @@
 from .pointnet2_backbone import PointNet2Backbone, PointNet2MSG
 from .pillar_attention import PillarAttention
+from .pillar_attention_vectorized import PillarAttentionVectorized
 from .pillar_attention_res import PillarAttentionRes
 # RPiN 阶段1 a4 失败对症方案（A: LN-Post / B: ReZero）
 from .pillar_attention_resA import PillarAttentionResA
@@ -21,6 +22,7 @@ __all__ = {
     'PointNet2Backbone': PointNet2Backbone,
     'PointNet2MSG': PointNet2MSG,
     'PillarAttention': PillarAttention,
+    'PillarAttentionVectorized': PillarAttentionVectorized,
     'PillarAttentionRes': PillarAttentionRes,
     'PillarAttentionResA': PillarAttentionResA,
     'PillarAttentionResB': PillarAttentionResB,

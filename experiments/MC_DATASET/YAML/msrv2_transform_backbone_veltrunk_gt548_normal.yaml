@@ -1,0 +1,165 @@
+# transform backbone (三支分段, 共用一套权重) — 4-cat vel trunk head（x/y/vx/vy, 无尺寸/朝向）
+# 与 msrv2_pp64_ch2d_veltrunk_gt548_normal.yaml 同数据、同 head、同优化器; 差别只在分桶与解码几何:
+#   - 点云按 x 分三支各自分桶(范围/格距不同), 重叠带 [30,34)/[180,184) 的点两支都收
+#   - 每支 PillarVFE→PillarAttention(无循环版)→scatter(补零到 8 倍数)→BaseBEVBackbone→veltrunk head
+#   - SHARE_WEIGHTS: true → 三支共用 vfe/attention/backbone/head 参数 (0.815M, 同原模型); false 则每支各一套
+#   - 目标按中心 x 归一支核心区(左闭右开, 30→中, 180→远); 重叠带与补零格不计 heatmap loss
+#   - 各支只在自己核心区出框并各自 NMS, 三支拼接后再做一次全局速度椭圆 NMS
+# 数据: /mnt/d/DataSet/548/DataSet/train_548_dataset/gt548_normal | classless 全部归 Object
+
+# ============================================================================================================================
+CLASS_NAMES: ['Object']
+
+# ============================================================================================================================
+DATA_CONFIG:
+  _BASE_CONFIG_: tools/cfgs/dataset/msrv2_gt548_normal/msrv2_dataset.yaml
+  USE_GT_VELOCITY: true
+  CLASS_AGNOSTIC: true
+  # 数据集级范围 = 三支并集 (x 0–300, y ±30): 只用于 GT 框过滤与 eval 口径, 不会丢任何一支需要的点。
+  # 点不做全局过滤: 各支按 BRANCHES 里自己的范围直接分桶 (mask_points 只做并集外的粗筛, 与各支范围不重复收窄)
+  POINT_CLOUD_RANGE: [0, -30, -10, 300, 30, 10]
+  DATA_PROCESSOR:
+  - NAME: mask_points_and_boxes_outside_range
+    REMOVE_OUTSIDE_BOXES: true
+  - NAME: shuffle_points
+    SHUFFLE_ENABLED:
+      train: true
+      test: false
+  - NAME: transform_points_to_branch_voxels
+    BRANCHES:
+    - NAME: near
+      POINT_CLOUD_RANGE: [0, -30, -10, 34, 30, 10]
+      VOXEL_SIZE: [1.0, 0.5, 20.0]
+      MAX_POINTS_PER_VOXEL: 16
+      MAX_NUMBER_OF_VOXELS: {train: 4096, test: 4096}
+    - NAME: middle
+      POINT_CLOUD_RANGE: [30, -20, -10, 184, 20, 10]
+      VOXEL_SIZE: [1.0, 0.8, 20.0]
+      MAX_POINTS_PER_VOXEL: 16
+      MAX_NUMBER_OF_VOXELS: {train: 8192, test: 8192}
+    - NAME: far
+      POINT_CLOUD_RANGE: [180, -10, -10, 300, 10, 10]
+      VOXEL_SIZE: [2.0, 1.0, 20.0]
+      MAX_POINTS_PER_VOXEL: 16
+      MAX_NUMBER_OF_VOXELS: {train: 4096, test: 4096}
+  DATA_AUGMENTOR:
+    DISABLE_AUG_LIST: [gt_sampling, placeholder]
+    AUG_CONFIG_LIST:
+    - NAME: random_world_flip
+      ALONG_AXIS_LIST: [x]
+    - NAME: random_world_scaling
+      WORLD_SCALE_RANGE: [0.95, 1.05]
+
+# ============================================================================================================================
+MODEL:
+  NAME: TransformBackbone
+  SHARE_WEIGHTS: true            # 三支共用一套 vfe/attention/backbone/head 权重; false 则每支各一套
+  # BRANCHES: POINT_CLOUD_RANGE 为分桶范围(核心区+重叠带), CORE_RANGE 为出框/监督范围, BEV 尺寸由范围÷格距补零到 8 倍数
+  #   near   核心 x[0,30)   分桶 x[0,34)    y±30  voxel 1.0×0.5  → BEV 120×40
+  #   middle 核心 x[30,180) 分桶 x[30,184)  y±20  voxel 1.0×0.8  → BEV 56×160
+  #   far    核心 x[180,300) 分桶 x[180,300) y±10 voxel 2.0×1.0  → BEV 24×64
+  BRANCHES:
+  - NAME: near
+    POINT_CLOUD_RANGE: [0, -30, -10, 34, 30, 10]
+    CORE_RANGE: [0, -30, -10, 30, 30, 10]
+    VOXEL_SIZE: [1.0, 0.5, 20.0]
+    MAX_POINTS_PER_VOXEL: 16
+    MAX_NUMBER_OF_VOXELS: {train: 4096, test: 4096}
+  - NAME: middle
+    POINT_CLOUD_RANGE: [30, -20, -10, 184, 20, 10]
+    CORE_RANGE: [30, -20, -10, 180, 20, 10]
+    VOXEL_SIZE: [1.0, 0.8, 20.0]
+    MAX_POINTS_PER_VOXEL: 16
+    MAX_NUMBER_OF_VOXELS: {train: 8192, test: 8192}
+  - NAME: far
+    POINT_CLOUD_RANGE: [180, -10, -10, 300, 10, 10]
+    CORE_RANGE: [180, -10, -10, 300, 10, 10]
+    VOXEL_SIZE: [2.0, 1.0, 20.0]
+    MAX_POINTS_PER_VOXEL: 16
+    MAX_NUMBER_OF_VOXELS: {train: 4096, test: 4096}
+  GLOBAL_NMS: {CENTER_RADIUS: 1.0, VELOCITY_RADIUS: 1.0, POST_MAX_SIZE: 500}
+  # ------------------------
+  VFE:
+    NAME: PillarVFE
+    WITH_DISTANCE: false
+    USE_ABSOLUTE_XYZ: true
+    USE_NORM: true
+    USE_VELOCITY_DECOMPOSITION: false
+    USE_REL_VELOCITY_DECOMPOSITION: false
+    USE_VELOCITY_OFFSET: false
+    USE_REL_VELOCITY_OFFSET: false
+    NUM_FILTERS: [32]
+  # ------------------------
+  BACKBONE_3D:
+    NAME: PillarAttentionVectorized
+    ATTN_CHANNELS: 32
+    NUM_HEADS: 1
+    DROPOUT: 0.0
+    FFN_CHANNELS: 32
+    USE_LAYER_NORM: true
+  # ------------------------
+  MAP_TO_BEV:
+    NAME: PointPillarScatter
+    NUM_BEV_FEATURES: 32
+  # ------------------------
+  BACKBONE_2D:
+    NAME: BaseBEVBackbone
+    LAYER_NUMS: [3, 5, 5]
+    LAYER_STRIDES: [2, 2, 2]
+    NUM_FILTERS: [64, 64, 64]
+    UPSAMPLE_STRIDES: [1, 2, 4]
+    NUM_UPSAMPLE_FILTERS: [64, 64, 64]
+  # ------------------------
+  DENSE_HEAD:
+    NAME: TransformCenterHead    # 4-cat vel trunk (无尺寸/朝向)
+    CLASS_AGNOSTIC: true                 # classless objectness head
+    TASKS:
+    - num_class: 1
+      class_names: ['Object']
+    CODE_WEIGHTS: [1.0, 1.0, 1.0, 1.0]   # reg2+vel2 = 4
+    COMMON_HEADS:
+      reg: [2, 2]
+      vel: [2, 2]
+    WEIGHT: 1.0
+    OUT_SIZE_FACTOR: 2
+    NMS_CONFIG:
+      NMS_TYPE: circle                  # circle NMS: 中心距平方抑制
+      NMS_THRESH: 1.3                   # 单位 m²; 2×2 模板等效 rotate-NMS IoU0.1 ≈ (1.15 m)²
+      NMS_PRE_MAXSIZE: 4096
+      NMS_POST_MAXSIZE: 500
+    SCORE_THRESHOLD: 0.2
+    POST_CENTER_LIMIT_RANGE: [0, -20, -10, 200, 20, 10]
+  # ------------------------
+  POST_PROCESSING:
+    RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+    SCORE_THRESH: 0.2
+    OUTPUT_RAW_SCORE: false
+    EVAL_METRIC: center_distance
+    CENTER_DISTANCE_THRESHOLDS_M: [0.5, 1.0, 2.0]
+    NMS_CONFIG:
+      MULTI_CLASSES_NMS: true
+      NMS_TYPE: nms_gpu
+      NMS_THRESH: 0.1
+      NMS_PRE_MAXSIZE: 4096
+      NMS_POST_MAXSIZE: 500
+
+# ============================================================================================================================
+OPTIMIZATION:
+  FIX_RANDOM_SEED: true
+  BATCH_SIZE_PER_GPU: 8       # msrv2 五模型套件 bs=8 无 OOM (冒烟结论)
+  NUM_EPOCHS: 100
+  eval_interval: 100
+  early_stop:
+    enabled: false
+  OPTIMIZER: adam_onecycle
+  LR: 0.003
+  WEIGHT_DECAY: 0.01
+  MOMENTUM: 0.9
+  MOMS: [0.95, 0.85]
+  PCT_START: 0.4
+  DIV_FACTOR: 10
+  DECAY_STEP_LIST: [35, 45]
+  LR_DECAY: 0.1
+  LR_CLIP: 1.0e-07
+  LR_WARMUP: false
+  GRAD_NORM_CLIP: 10

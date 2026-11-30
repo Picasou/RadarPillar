@@ -154,11 +154,13 @@ class RadarNeXtCenterHead2DVelTrunk(RadarNeXtCenterHead2DTrunk):
                 hm_loss = self.crit(
                     preds_dict['hm'], heatmaps[task_id], gt_inds[task_id],
                     gt_masks[task_id], cat_labels[task_id],
-                    vel=anno_boxes[task_id][..., 2:4])
+                    vel=anno_boxes[task_id][..., 2:4],
+                    spatial_mask=preds_dict.get('spatial_mask'))
             else:
                 hm_loss = self.crit(
                     preds_dict['hm'], heatmaps[task_id], gt_inds[task_id],
-                    gt_masks[task_id], cat_labels[task_id])
+                    gt_masks[task_id], cat_labels[task_id],
+                    spatial_mask=preds_dict.get('spatial_mask'))
             losses[f'{task_id}_hm_loss'] = hm_loss
 
             preds_dict['anno_box'] = torch.cat(

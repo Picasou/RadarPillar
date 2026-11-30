@@ -79,7 +79,7 @@ class FastFocalLoss(nn.Module):
     def __init__(self):
         super(FastFocalLoss, self).__init__()
 
-    def forward(self, out, target, ind, mask, cat):
+    def forward(self, out, target, ind, mask, cat, spatial_mask=None):
         """
         Args:
             out (Tensor):    B x C x H x W predicted heatmap (already sigmoid-clamped).
@@ -89,6 +89,14 @@ class FastFocalLoss(nn.Module):
             cat (Tensor):    B x M category id (within this task) of each peak.
         """
         mask = mask.float()
+        spatial_valid = None
+        if spatial_mask is not None:
+            spatial_mask = spatial_mask.to(out.device, dtype=out.dtype)
+            spatial_valid = spatial_mask.reshape(-1)[ind]
+            spatial_mask = spatial_mask.unsqueeze(0).unsqueeze(0)
+            target = target * spatial_mask
+            out = out * spatial_mask
+            mask = mask * spatial_valid.to(mask.device, dtype=mask.dtype)
         gt = torch.pow(1 - target, 4)
         gt = gt.to(out.device)
         neg_loss = torch.pow(out, 2) * gt * torch.log(1 - out)
@@ -190,8 +198,13 @@ class SpeedWeightedFocalLoss(nn.Module):
         self.w_min, self.w_max = float(w_min), float(w_max)
         self.v_cap, self.gamma = float(v_cap), float(gamma)
 
-    def forward(self, out, target, ind, mask, cat, vel):
+    def forward(self, out, target, ind, mask, cat, vel, spatial_mask=None):
         mask = mask.float()
+        if spatial_mask is not None:
+            spatial_mask = spatial_mask.to(out.device, dtype=out.dtype)
+            mask = mask * spatial_mask.reshape(-1)[ind].to(mask.device, dtype=mask.dtype)
+            spatial_mask = spatial_mask.unsqueeze(0).unsqueeze(0)
+            target = target * spatial_mask
         gt = torch.pow(1 - target, 4)
         gt = gt.to(out.device)
         neg_loss = torch.pow(out, 2) * gt * torch.log(1 - out)

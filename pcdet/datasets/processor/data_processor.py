@@ -29,6 +29,13 @@ class DataProcessor(object):
             data_dict['gt_boxes'] = data_dict['gt_boxes'][mask]
         return data_dict
 
+    def transform_points_to_branch_voxels(self, data_dict=None, config=None):
+        if data_dict is None:
+            from .transform_branch_voxel import TransformBranchVoxelizer
+            self._branch_voxelizer = TransformBranchVoxelizer(config, self.point_cloud_range, self.training)
+            return self._branch_voxelizer
+        return self._branch_voxelizer(data_dict, config)
+
     def shuffle_points(self, data_dict=None, config=None):
         if data_dict is None:
             return partial(self.shuffle_points, config=config)
