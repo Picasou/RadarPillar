@@ -290,6 +290,8 @@ class PillarVFE(VFETemplate):
         features *= mask
         for pfn in self.pfn_layers:
             features = pfn(features)
-        features = features.squeeze()
+        # 只压掉 point 维(dim=1); 整帧仅 1 pillar 时 squeeze() 会把 (1,1,C) 压成 (C,),
+        # 下游 attention/scatter 按 (N,C) 索引即崩 (gt548 2240 帧序列实测)
+        features = features.squeeze(1)
         batch_dict['pillar_features'] = features
         return batch_dict

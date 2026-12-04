@@ -1,0 +1,17 @@
+op conv2d
+case real_deblock0_00024955
+dtype f32
+shape_in 1 64 40 100
+shape_out 1 64 40 100
+tol_abs 1e-05
+tol_rel 0.0001
+k 1
+s 1
+prepad 0
+pad 0
+relu 1
+bn_eps 0.001
+layer deblock0
+frame 00024955
+split testing
+deconv_k1 1

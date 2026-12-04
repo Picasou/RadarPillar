@@ -1,11 +1,11 @@
 ---
 name: model-train
-description: Use when the user asks to train models ("训练 X", "跑 X"). User gives tag list only; skill auto-finds each model's train script + cfg, generates a per-model _full.sh (train+eval+pickbest[max+median]+resbag), runs them serially in tmux (parent=/init, survives Claude session sleep) with skip+retry, then emits a cross-experiment report. 4 protections + hardenings.
+description: Use when the user asks to train models ("训练 X", "跑 X"). User gives tag list only; skill auto-finds each model's train script + cfg, generates a per-model _full.sh (train+eval+pickbest[max+median]+resbag), runs them serially in tmux (parent=/init, survives Claude session sleep) with skip+retry, then emits a cross-experiment report. 4 protections + hardenings. cc-connect 环境下自动推送进度/结果卡/盖章可视化图到锁定对话（锁文件 /tmp/<TASK>.ccsession，一批多模型同对话；发图禁 Read/禁 base64，只走 cc_push.sh）。
 ---
 
 # model-train
 
-训练任务编排 skill。**用户只说要训练哪些模型（tag 列表）**，skill 自动找每个模型的训练脚本 + cfg，从模板生成 `_full.sh`（train+eval+pickbest[max+median]+resbag 一条龙），串行调度（marker 跳过 + retry），全跑完出跨实验综合报告。4 类保护 + 硬化自动生效。
+训练任务编排 skill。**用户只说要训练哪些模型（tag 列表）**，skill 自动找每个模型的训练脚本 + cfg，从模板生成 `_full.sh`（train+eval+pickbest[max+median]+resbag 一条龙），串行调度（marker 记录训练次数，不用于跳过 + retry），全跑完出跨实验综合报告。4 类保护 + 硬化自动生效。
 
 ## 完整工作流
 
@@ -18,7 +18,7 @@ description: Use when the user asks to train models ("训练 X", "跑 X"). User 
 ② 运行  (tmux, 全程保护: tmux保活 / watchdog救场 / brief汇报)
          每模型串行跑 _full.sh:
            a. train → b. eval 末 N ckpt → c. pickbest(max+median双落) → d. resbag
-         落 marker; 挂了重试 N 次; 已完成跳过
+         落 marker; 挂了重试 N 次; 每次执行
 
 ③ 收尾  全模型跑完 → make_conclusion.py 出数据表 + 套报告模板 → 综合报告
 ```
@@ -60,14 +60,33 @@ WORKFLOW=/path/to/workflow_<task>.sh
 bash $SKILL/helpers/tmux_spawn.sh rpillar_<TASK> /path/to/project \
     "bash $WORKFLOW 2>&1 | tee /tmp/<TASK>.log"
 
-# 2. cron 装 brief + watchdog (错开 30s)
+# 2. cron 装 brief + 进度推送 + watchdog (错开递进)
 ( crontab -l 2>/dev/null
   echo "*/10 * * * * bash $SKILL/scripts/brief.sh <TASK> >> /tmp/<TASK>.brief.out 2>&1"
+  echo "*/10 * * * * sleep 20 && bash $SKILL/scripts/push_progress.sh <TASK> >> /tmp/<TASK>.push.log 2>&1"
   echo "*/10 * * * * sleep 30 && bash $SKILL/helpers/watchdog.sh <TASK> <WORKFLOW>"
 ) | crontab -
+
+# 3. 对话锁定由 generate_workflow.sh 自动完成，此处不重复写锁。
+# 生成器会保留已存在的锁，避免重跑/换会话覆盖正在运行批次的目标。
 ```
 
 > **必须用 CronCreate 装会话内汇报（用户明确要求）：每 10min 向用户推送进度**（读 `/tmp/<TASK>.brief.out` 尾部 + 当前 epoch，2-4 行）。用 session 级 cron（非 durable），且 prompt 里必须带自毁条件：检测到 `/tmp/<TASK>.done`（全批完成）或用户确认叫停后，报告最后一次并 `CronDelete` 自己 —— 保证训练结束自动停止汇报、不留空转任务。
+> **例外：存在 `/tmp/<TASK>.ccsession` 锁文件时（cc-connect 环境跑），进度已由 `push_progress.sh` 经 cron 直推锁定对话，此时跳过会话内 CronCreate 汇报**，防止同一对话双推；终端直跑（无锁文件）才走 CronCreate。
+
+## cc-connect 推送与对话锁定
+
+- **汇报目标锁** `/tmp/<TASK>.ccsession`：cc-connect 调用时锁当前对话；电脑本地调用时自动选择同工程可用会话；也支持 `CC_TARGET_PROJECT`+`CC_TARGET_SESSION` 显式指定。一次训练任务（一批多个模型）从锁定到收尾只推这一个对话，全程不漂移；无可用目标时保留本地终端汇报并明确跳过远程推送。
+- **推送内容三类**：进度（crontab 调 `scripts/push_progress.sh`，简报 ≤6 行，md5 去重不刷屏）、结果卡（每模型 resbag 后自动推一行：tag · best_ep / mAP R40 三类+mean / params / flops，来自 model_store.yaml）、可视化图（直接取落袋 `resbag/viz/` 按 split 各抽 5 张，PIL 在 /tmp 副本盖 `tag · best_epN` 章，**不重新生成可视化**）
+- **出口唯一**：所有推送都走 `helpers/cc_push.sh`（内部 `cc-connect send -p <锁定的project> -s <锁定的session>`）；无锁文件静默跳过；批次结束 workflow 自动推总结（pass/fail/报告路径）
+- **失败不阻塞**：推送任何环节失败只 WARN，训练链路照常
+
+## 发图/汇报行为规则（硬性）
+
+- 发送图片**只允许 Bash 调 `helpers/cc_push.sh`**（内部走 cc-connect send 接口），模型全程不接触图片字节
+- **严禁**对任何 `.png`/`.jpg` 等图片文件使用 Read 工具查看或确认内容，**严禁**将图片以 base64 或文件引用形式放进 prompt 或工具结果 —— 纯文本模型，读取图片直接 400 导致任务终止
+- 发送前校验**只用数值手段**：脚本检查文件存在、非零大小、分辨率可读；不要求模型肉眼确认
+- 发送成功后，模型仅以一句文字向用户报告「已发送 + 文件路径」
 
 ## 4 类保护机制
 
@@ -82,7 +101,7 @@ bash $SKILL/helpers/tmux_spawn.sh rpillar_<TASK> /path/to/project \
 
 | # | 硬化 | 文件 | 堵盲区 |
 |---|---|---|---|
-| H1 | workflow 循环 marker 跳过 + 整链 retry N 次 | 生成的 `workflow_<task>.sh` (`run_model`) | 单模型偶发失败 |
+| H1 | workflow 循环 marker 记录训练次数，不用于跳过 + 整链 retry N 次 | 生成的 `workflow_<task>.sh` (`run_model`) | 单模型偶发失败 |
 | H2 | watchdog 启动检查 cron, 死了自动启 | `helpers/watchdog.sh` | cron 守护进程死 |
 | H3 | brief 扫 nvidia-smi, 显存 >7G 告警 | `scripts/brief.sh` | GPU OOM 无痕 |
 | H4 | done_notifier 校验所有 marker 齐才标 complete | `helpers/done_notifier.sh` | 部分任务空洞 |
@@ -97,10 +116,10 @@ bash $SKILL/helpers/tmux_spawn.sh rpillar_<TASK> /path/to/project \
 |---|---|---|
 | 模板 | `templates/full_chain.template.sh` | 链逻辑只写一份；按 tag 渲染出各 `_full.sh` |
 | 链 | 生成的 `train_<tag>_full.sh` | train（`--skip_eval`）+ eval 末 N ckpt + pickbest（**max + median 双落**：`best.pth` + `best_median.pth`）+ resbag + 落 marker |
-| 调度 | 生成的 `workflow_<task>.sh`（`run_model`） | 退出码契约 + 整链 retry N 次，串行调 `_full.sh`（marker 跳过自含在 `_full.sh` 开头） |
+| 调度 | 生成的 `workflow_<task>.sh`（`run_model`） | 退出码契约 + 整链 retry N 次，串行调 `_full.sh`（marker 记录训练次数，不用于跳过自含在 `_full.sh` 开头） |
 | 报告 | `make_conclusion.py` + `实验报告模板.md` | 数据表（喂模板核心结果段）+ 模板骨架 |
 
-marker = `<OUTPUT_ROOT>/<TAG>.done`（`_full.sh` 末尾落，`.root` 同目录；output/ 根不留散文件）。done_notifier 的 MARKERS_FILE 每行写 glob 展开结果：`output/train_log/<DS>/*_<TAG>/<TAG>.done`。pickbest 口径 = `Car_3d/moderate_R40`。
+marker = `<OUTPUT_ROOT>/<TAG>.done`，只记录该 tag 的训练链完成次数和最后时间（`_full.sh` 末尾更新，绝不用于判断是否训练）；`.root` 同目录用于断点恢复；`/tmp/<TASK>.done` 表示整批结束。done_notifier 的 MARKERS_FILE 不参与本 skill 的训练决策。pickbest 口径 = `Car_3d/moderate_R40`。
 
 ## 任务 spec 格式
 
@@ -136,7 +155,8 @@ rm -f /tmp/<TASK>.maintenance            # 手术完解锁
 ```bash
 crontab -l | grep -v "<TASK>" | crontab -       # 撤 OS cron
 tmux kill-session -t rpillar_<TASK>             # 杀 tmux
-rm -f /tmp/<TASK>.* /tmp/<TASK>.brief.out       # 清临时
+rm -f /tmp/<TASK>.* /tmp/<TASK>.brief.out       # 清临时 (含 ccsession 锁文件)
+rm -rf /tmp/<TASK>_push                          # 清盖章图副本
 rm -f workflow_<task>.sh                         # 清 workflow
 # 训练产物 (output/) 保留, 是用户资产
 ```

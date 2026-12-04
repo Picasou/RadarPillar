@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>边缘计算评估 v3.1 · 三支分段 + 稀疏卷积</title>
+<style>
+  :root {
+    --paper: #ffffff;
+    --ink: #1f2937;
+    --muted: #6b7280;
+    --soft: #f6f7f9;
+    --line: #e5e7eb;
+    --blue: #2563eb;
+    --green: #16a34a;
+    --amber: #d97706;
+    --red: #dc2626;
+    --violet: #7c3aed;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #0f1115;
+      --ink: #e5e7eb;
+      --muted: #9ca3af;
+      --soft: #171a21;
+      --line: #2a2f3a;
+      --blue: #60a5fa;
+      --green: #4ade80;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --violet: #a78bfa;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--soft);
+    color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1080px; margin: 0 auto; padding: 40px 22px 64px; }
+  .hero {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--blue) 10%, var(--paper)), var(--paper) 60%);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 34px 34px 28px;
+    box-shadow: var(--shadow);
+  }
+  .eyebrow { font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--blue); }
+  h1 { font-size: clamp(26px, 3.4vw, 38px); line-height: 1.18; margin: 8px 0 8px; letter-spacing: -.02em; }
+  .sub { font-size: 15px; color: var(--muted); max-width: 800px; margin: 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 650; padding: 5px 10px;
+    border: 1px solid var(--line); border-radius: 99px; background: var(--paper);
+    color: var(--muted);
+  }
+  .chip b { color: var(--ink); }
+  .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
+  .toc a {
+    font-size: 12px; font-weight: 650; text-decoration: none; color: var(--muted);
+    border: 1px solid var(--line); background: var(--paper); padding: 5px 10px; border-radius: 8px;
+  }
+  .toc a:hover { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 40%, var(--line)); }
+  section { margin-top: 22px; }
+  .card {
+    background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 22px 24px; box-shadow: var(--shadow);
+  }
+  h2 { font-size: 19px; margin: 0 0 4px; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
+  h2 .num {
+    display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px;
+    background: color-mix(in srgb, var(--blue) 12%, var(--paper)); color: var(--blue);
+    font-size: 12px; font-weight: 800; flex: none;
+  }
+  h3 { font-size: 14px; margin: 18px 0 8px; }
+  .lede { color: var(--muted); font-size: 13.5px; margin: 0 0 16px; }
+  .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 22px; }
+  @media (max-width: 860px) { .summary { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 520px) { .summary { grid-template-columns: 1fr; } }
+  .stat {
+    background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; box-shadow: var(--shadow);
+  }
+  .stat .k { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .stat .v { font-size: 22px; font-weight: 850; letter-spacing: -.02em; margin-top: 4px; }
+  .stat .d { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .callout {
+    border-left: 4px solid var(--amber);
+    background: color-mix(in srgb, var(--amber) 9%, var(--paper));
+    border-radius: 10px; padding: 14px 16px; font-size: 13.5px;
+  }
+  .callout b { color: var(--ink); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+  .flow { display: flex; align-items: stretch; gap: 6px; flex-wrap: wrap; margin: 10px 0 6px; }
+  .node {
+    flex: 1 1 0; min-width: 92px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--soft); padding: 9px 10px; text-align: center; font-size: 12px; font-weight: 750;
+    display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  }
+  .node span { font-weight: 500; color: var(--muted); font-size: 11px; }
+  .node.accent { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); background: color-mix(in srgb, var(--blue) 8%, var(--paper)); }
+  .node.warn { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); background: color-mix(in srgb, var(--amber) 8%, var(--paper)); }
+  .arrow { align-self: center; color: var(--muted); font-size: 14px; flex: none; }
+  .badge {
+    display: inline-block; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 99px;
+    background: color-mix(in srgb, var(--violet) 12%, var(--paper)); color: var(--violet);
+  }
+  .badge.amber { background: color-mix(in srgb, var(--amber) 14%, var(--paper)); color: var(--amber); }
+  .badge.green { background: color-mix(in srgb, var(--green) 13%, var(--paper)); color: var(--green); }
+  .badge.red { background: color-mix(in srgb, var(--red) 12%, var(--paper)); color: var(--red); }
+  .chart-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 18px 14px; box-shadow: var(--shadow); }
+  .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .chart-title { font-size: 14px; font-weight: 800; }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; vertical-align: 0; }
+  .group-title { font-size: 12px; font-weight: 750; color: var(--muted); margin: 12px 0 4px; }
+  .bar-row { display: grid; grid-template-columns: 96px 1fr 64px; gap: 8px; align-items: center; margin: 5px 0; font-size: 12px; }
+  .bar-track { height: 16px; background: var(--soft); border-radius: 5px; overflow: hidden; position: relative; }
+  .bar-fill { height: 100%; border-radius: 5px; }
+  .bar-value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 750; }
+  .budget-mark { position: absolute; top: -3px; bottom: -3px; left: 94.3%; border-left: 1.5px dashed var(--amber); opacity: .8; }
+  .chart-note { font-size: 11.5px; color: var(--muted); margin-top: 10px; }
+  .bar-fill.dense { background: var(--red); }
+  .bar-fill.seg { background: var(--blue); }
+  .bar-fill.sparse { background: var(--amber); }
+  .bar-fill.both { background: var(--green); }
+  .chart-64 .bar-track::before, .chart-64 .bar-track::after,
+  .chart-32 .bar-track::before, .chart-32 .bar-track::after {
+    content: ""; position: absolute; top: -3px; bottom: -3px;
+    border-left: 1.5px dashed; opacity: .85; pointer-events: none;
+  }
+  .chart-64 .bar-track::before { left: 16.7%; border-color: var(--blue); }
+  .chart-64 .bar-track::after { left: 33.3%; border-color: var(--green); }
+  .chart-32 .bar-track::before { left: 35.7%; border-color: var(--blue); }
+  .chart-32 .bar-track::after { left: 71.4%; border-color: var(--green); }
+  .split { display: grid; grid-template-columns: 1.1fr .9fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
+  .occ-table td { vertical-align: middle; }
+  .mini-track { height: 10px; background: var(--soft); border-radius: 3px; overflow: hidden; min-width: 90px; }
+  .mini-fill { height: 100%; border-radius: 3px; background: var(--blue); }
+  .mini-fill.full { background: var(--amber); }
+  .eq-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+  .eq-row:last-child { border-bottom: 0; }
+  .eq-row .name { width: 150px; font-weight: 700; }
+  .eq-box { border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; background: var(--soft); font-size: 12px; }
+  .eq-box b { font-size: 13px; }
+  .eq-box.actual { border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); background: color-mix(in srgb, var(--amber) 10%, var(--paper)); }
+  .eq-op { color: var(--muted); font-weight: 700; }
+  .matrix { display: grid; grid-template-columns: 78px 1fr 1fr; gap: 8px; text-align: center; font-size: 12px; }
+  .matrix .head { font-weight: 750; color: var(--muted); font-size: 11px; align-self: center; }
+  .cell { border-radius: 10px; padding: 10px 8px; border: 1px solid var(--line); }
+  .cell .sym { font-size: 22px; font-weight: 850; line-height: 1.1; }
+  .cell .t { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .ok { background: color-mix(in srgb, var(--green) 11%, var(--paper)); border-color: color-mix(in srgb, var(--green) 38%, var(--line)); }
+  .warn { background: color-mix(in srgb, var(--amber) 11%, var(--paper)); border-color: color-mix(in srgb, var(--amber) 38%, var(--line)); }
+  .bad { background: color-mix(in srgb, var(--red) 9%, var(--paper)); border-color: color-mix(in srgb, var(--red) 32%, var(--line)); }
+  .phase { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 860px) { .phase { grid-template-columns: 1fr; } }
+  .phase .p { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--soft); }
+  .phase .p h3 { margin: 0 0 4px; font-size: 13px; }
+  .phase .p .num { font-size: 20px; font-weight: 850; letter-spacing: -.02em; }
+  .phase .p .d { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 10px 0; }
+  th, td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { font-size: 11px; font-weight: 750; color: var(--muted); background: var(--soft); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 11.5px; }
+  ul.clean { margin: 8px 0 0; padding-left: 18px; }
+  ul.clean li { margin: 5px 0; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 11.5px; line-height: 1.7; }
+  .kpi-strip { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  .kpi-strip .kpi { flex: 1 1 150px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--soft); }
+  .kpi .v { font-size: 18px; font-weight: 850; }
+  .kpi .l { font-size: 11px; color: var(--muted); }
+  svg text { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+  @media print {
+    body { background: #fff; }
+    .page { max-width: none; padding: 0; }
+    .card, .stat, .chart-card, .phase .p { box-shadow: none; }
+    section { break-inside: avoid; }
+    .toc { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="hero">
+    <div class="eyebrow">RadarPillar · 边缘部署评估 · v3.1</div>
+    <h1>三支分段 + 稀疏卷积</h1>
+    <p class="sub">按 <code>TransformBackbone</code> 的实际三支配置（near / middle / far）修正：分段本身几乎不省计算（总 cell 约为单支的 96%），省的是峰值内存与覆盖；稀疏才是计算杠杆。</p>
+    <div class="meta">
+      <span class="chip"><b>MAW0101-F2H</b> · 4×A53 1.2GHz</span>
+      <span class="chip"><b>2.39 MiB</b> 可用 SRAM</span>
+      <span class="chip"><b>INT8</b> · 1 B/权重/激活</span>
+      <span class="chip"><b>2026-12-01</b> · v3.1</span>
+    </div>
+    <nav class="toc">
+      <a href="#s1">01 前提</a>
+      <a href="#s2">02 基座与三支</a>
+      <a href="#s3">03 计算量</a>
+      <a href="#s4">04 内存</a>
+      <a href="#s5">05 三支分区</a>
+      <a href="#s6">06 稀疏</a>
+      <a href="#s7">07 叠加</a>
+      <a href="#s8">08 可行性</a>
+      <a href="#s9">09 路径</a>
+      <a href="#s10">10 风险</a>
+    </nav>
+  </header>
+
+  <div class="summary">
+    <div class="stat"><div class="k">A · AnchorHead 64ch</div><div class="v">922M → 239M</div><div class="d">三支+稀疏 · 计算 −74%；内存 2272K → 1332K（−41%）</div></div>
+    <div class="stat"><div class="k">B · CenterHead 64ch</div><div class="v">1433M → 728M</div><div class="d">三支+稀疏 · 计算 −49%；内存 2396K → 1379K（−42%）</div></div>
+    <div class="stat"><div class="k">A · 32ch</div><div class="v">269M → 80M</div><div class="d">三支+稀疏 · 内存 1246K → 635K（−49%）</div></div>
+    <div class="stat"><div class="k">B · 32ch</div><div class="v">599M → 395M</div><div class="d">三支+稀疏 · 内存 1326K → 638K（−52%）</div></div>
+  </div>
+  <div class="chart-note" style="margin-top:8px">内存均为 INT8 口径；INT8 单独把 FP32 模型降 75%（见 04.1），MAC 不变。</div>
+
+  <section class="callout" id="s1">
+    <b>先纠正一个前提：A53 没有 SDOT。</b> Cortex-A53 是 ARMv8.0-A，INT8 走 SMLAL，只省内存/带宽，<b>不省算力</b>。本评估按 2 核 2.5–5 GMAC/s、4 核 5–10 GMAC/s 估，而不是 v2 文档里的 29–58 GOPS。
+    <div class="kpi-strip">
+      <div class="kpi"><div class="v">内存 ↓ 50%</div><div class="l">权重 3.11 MiB → 786 KiB</div></div>
+      <div class="kpi"><div class="v">算力 ≈ 0×</div><div class="l">INT8 vs FP32，无 SDOT</div></div>
+      <div class="kpi"><div class="v">2.4–3.8 GMAC/s</div><div class="l">单核工程值，项目勘误口径</div></div>
+    </div>
+  </section>
+
+  <section id="s2">
+    <div class="card">
+      <h2><span class="num">02</span>两个 head 基座，一套 backbone 跑三支</h2>
+      <p class="lede">backbone 完全相同；A 是 AnchorHead（3 个 1×1），B 是 CenterHead（shared 3×3 + trunk 3×3 + 5 个 1×1）。三支 near/middle/far 共用同一套 vfe / attention / backbone / head 权重，串行跑三遍。</p>
+      <div class="grid2">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+            <b style="font-size:13px">A · RadarPillar（AnchorHead）</b>
+            <span class="badge green">head 76.4M（三支合计）</span>
+          </div>
+          <div class="flow">
+            <div class="node">concat<span>192 / 96 ch</span></div>
+            <div class="arrow">→</div>
+            <div class="node accent">1×1 conv ×3<span>cls / box / dir</span></div>
+            <div class="arrow">→</div>
+            <div class="node">104 ch<span>8 anchors</span></div>
+            <div class="arrow">→</div>
+            <div class="node">decode<span>CPU</span></div>
+          </div>
+          <div class="chart-note">head 权重 19.5K（64ch）/ 9.75K（32ch）；输出 104 通道，可流式化。</div>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+            <b style="font-size:13px">B · RadarPillar + CenterHead</b>
+            <span class="badge red">head 565.1M（三支合计）</span>
+          </div>
+          <div class="flow">
+            <div class="node">concat<span>192 / 96 ch</span></div>
+            <div class="arrow">→</div>
+            <div class="node warn">3×3<span>192 → 64</span></div>
+            <div class="arrow">→</div>
+            <div class="node warn">3×3<span>64 → 64</span></div>
+            <div class="arrow">→</div>
+            <div class="node accent">5×1×1<span>→ 5 ch</span></div>
+          </div>
+          <div class="chart-note">head 权重 144.3K（64ch）/ 90.3K（32ch）；稠密大头，稀疏省不到。</div>
+        </div>
+      </div>
+      <div class="chart-note" style="margin-top:8px">
+        <b>“100×40”不是三支的尺寸：</b>单支 200×80 的 head 在 stride-2 的 100×40 上是 79.9M（Anchor）/ 591.1M（Center）。三支各自在 near 60×20、middle 80×28、far 32×12 上跑，head 合计 76.4M / 565.1M；每支的 voxel 大小也不同（1.0×0.5 / 1.0×0.8 / 2.0×1.0）。
+      </div>
+      <table>
+        <thead><tr><th>支</th><th>head 输入（stride 2）</th><th class="num">Anchor 64ch</th><th class="num">Center 64ch</th></tr></thead>
+        <tbody>
+          <tr><td>near</td><td>60×20</td><td class="num">24.0M</td><td class="num">177.3M</td></tr>
+          <tr><td>middle</td><td>80×28</td><td class="num">44.7M</td><td class="num">331.0M</td></tr>
+          <tr><td>far</td><td>32×12</td><td class="num">7.7M</td><td class="num">56.8M</td></tr>
+          <tr><td><b>合计</b></td><td></td><td class="num"><b>76.4M</b></td><td class="num"><b>565.1M</b></td></tr>
+        </tbody>
+      </table>
+      <h3>三支流水（共享权重，串行执行）</h3>
+      <div class="flow">
+        <div class="node">near<span>120×40 · M≈54</span></div>
+        <div class="arrow">→</div>
+        <div class="node accent">shared<span>vfe / attention / backbone / head</span></div>
+        <div class="arrow">→</div>
+        <div class="node">middle<span>56×160 · M≈135</span></div>
+        <div class="arrow">→</div>
+        <div class="node accent">shared<span>同一套权重</span></div>
+        <div class="arrow">→</div>
+        <div class="node">far<span>24×64 · M≈14</span></div>
+        <div class="arrow">→</div>
+        <div class="node">全局 NMS<span>三支拼接</span></div>
+      </div>
+      <div class="chart-note">总计算 = 三支之和；峰值内存 = 最大支（middle），权重只存一份。若 <code>SHARE_WEIGHTS=false</code>，权重 ×3（约 2.36 MiB），直接装不下。</div>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">03</span>计算量：三支 ≈ 单支的 96%，稀疏才是杠杆</h2>
+    <p class="lede">单支 200×80 的来历：x 0–200m ÷ 1.0m = 200 格，y ±20m ÷ 0.5m = 80 格 → 200×80 = 16,000 cell。三支：near 40×120=4,800 + middle 160×56=8,960 + far 64×24=1,536 = 15,296。三支只省 4% 计算，换来 x 0–300m、y ±30m 的覆盖和不同的格距。</p>
+    <div class="grid2">
+      <div class="chart-card chart-64">
+        <div class="chart-head">
+          <div class="chart-title">满血 64ch · MAC/帧（FP32/INT8 相同）</div>
+          <div class="legend">
+            <span><i style="background:var(--red)"></i>单支稠密</span>
+            <span><i style="background:var(--blue)"></i>三支稠密</span>
+            <span><i style="background:var(--amber)"></i>三支+稀疏</span>
+          </div>
+        </div>
+        <div class="group-title">A · RadarPillar（AnchorHead）</div>
+        <div class="bar-row"><div>单支 200×80</div><div class="bar-track"><div class="bar-fill dense" style="width:61.5%"></div></div><div class="bar-value">922M</div></div>
+        <div class="bar-row"><div>三支分段</div><div class="bar-track"><div class="bar-fill seg" style="width:58.7%"></div></div><div class="bar-value">881M</div></div>
+        <div class="bar-row"><div>+ 稀疏</div><div class="bar-track"><div class="bar-fill sparse" style="width:16.0%"></div></div><div class="bar-value">239M</div></div>
+        <div class="chart-note">分段 −4% · 稀疏 −73% · 综合 −74%</div>
+        <div class="group-title">B · RadarPillar + CenterHead</div>
+        <div class="bar-row"><div>单支 200×80</div><div class="bar-track"><div class="bar-fill dense" style="width:95.5%"></div></div><div class="bar-value">1433M</div></div>
+        <div class="bar-row"><div>三支分段</div><div class="bar-track"><div class="bar-fill seg" style="width:91.3%"></div></div><div class="bar-value">1370M</div></div>
+        <div class="bar-row"><div>+ 稀疏</div><div class="bar-track"><div class="bar-fill sparse" style="width:48.5%"></div></div><div class="bar-value">728M</div></div>
+        <div class="chart-note">分段 −4% · 稀疏 −47% · 综合 −49%</div>
+      </div>
+
+      <div class="chart-card chart-32">
+        <div class="chart-head">
+          <div class="chart-title">剪枝 32ch · MAC/帧（FP32/INT8 相同）</div>
+          <div class="legend">
+            <span><i style="background:var(--red)"></i>单支稠密</span>
+            <span><i style="background:var(--blue)"></i>三支稠密</span>
+            <span><i style="background:var(--amber)"></i>三支+稀疏</span>
+          </div>
+        </div>
+        <div class="group-title">A · RadarPillar（AnchorHead）</div>
+        <div class="bar-row"><div>单支 200×80</div><div class="bar-track"><div class="bar-fill dense" style="width:38.4%"></div></div><div class="bar-value">269M</div></div>
+        <div class="bar-row"><div>三支分段</div><div class="bar-track"><div class="bar-fill seg" style="width:36.7%"></div></div><div class="bar-value">257M</div></div>
+        <div class="bar-row"><div>+ 稀疏</div><div class="bar-track"><div class="bar-fill sparse" style="width:11.4%"></div></div><div class="bar-value">79.9M</div></div>
+        <div class="chart-note">分段 −4% · 稀疏 −69% · 综合 −70%</div>
+        <div class="group-title">B · RadarPillar + CenterHead</div>
+        <div class="bar-row"><div>单支 200×80</div><div class="bar-track"><div class="bar-fill dense" style="width:85.5%"></div></div><div class="bar-value">599M</div></div>
+        <div class="bar-row"><div>三支分段</div><div class="bar-track"><div class="bar-fill seg" style="width:81.8%"></div></div><div class="bar-value">572M</div></div>
+        <div class="bar-row"><div>+ 稀疏</div><div class="bar-track"><div class="bar-fill sparse" style="width:56.5%"></div></div><div class="bar-value">395M</div></div>
+        <div class="chart-note">分段 −4% · 稀疏 −31% · 综合 −34%</div>
+      </div>
+    </div>
+    <div class="chart-note" style="margin-top:10px">
+      纵轴是绝对 MAC、线性刻度；三支分段只省 4%，蓝色条几乎与红色等长，<b>没有做美化</b>。综合降幅主要来自橙色（稀疏）。MAC 与位宽无关：INT8 的收益在内存（04.1）和吞吐（0–1.5×），不在 MAC 数。<br>
+      虚线 = 10Hz 预算（保守端）：<b style="color:var(--blue)">2 核 250M</b> / <b style="color:var(--green)">4 核 500M</b>；扣 15ms 前后处理后约 213M / 425M。乐观端 ×2。
+    </div>
+    <table>
+      <thead><tr><th>方案</th><th class="num">MAC/帧</th><th class="num">10Hz 2核 余量</th><th class="num">10Hz 4核 余量</th><th class="num">20Hz 4核 余量</th></tr></thead>
+      <tbody>
+        <tr><td>A 64ch · 三支稠密</td><td class="num">881.0M</td><td class="num">−668M</td><td class="num">−456M</td><td class="num">−706M</td></tr>
+        <tr><td>A 64ch · 三支+稀疏</td><td class="num">239.3M</td><td class="num">−26M</td><td class="num">+186M</td><td class="num">−64M</td></tr>
+        <tr><td>B 64ch · 三支稠密</td><td class="num">1369.8M</td><td class="num">−1157M</td><td class="num">−945M</td><td class="num">−1195M</td></tr>
+        <tr><td>B 64ch · 三支+稀疏</td><td class="num">728.1M</td><td class="num">−515M</td><td class="num">−303M</td><td class="num">−553M</td></tr>
+        <tr><td>A 32ch · 三支稠密</td><td class="num">257.0M</td><td class="num">−44M</td><td class="num">+168M</td><td class="num">−82M</td></tr>
+        <tr><td>A 32ch · 三支+稀疏</td><td class="num">79.9M</td><td class="num">+133M</td><td class="num">+345M</td><td class="num">+95M</td></tr>
+        <tr><td>B 32ch · 三支稠密</td><td class="num">572.4M</td><td class="num">−359M</td><td class="num">−147M</td><td class="num">−397M</td></tr>
+        <tr><td>B 32ch · 三支+稀疏</td><td class="num">395.3M</td><td class="num">−182M</td><td class="num">+30M</td><td class="num">−220M</td></tr>
+        <tr><td>B 32ch · head32+稀疏</td><td class="num">183.3M</td><td class="num">+30M</td><td class="num">+242M</td><td class="num">−8M</td></tr>
+      </tbody>
+    </table>
+    <div class="chart-note">余量 = 预算 − MAC/帧；预算已扣 15ms 前后处理：10Hz 2核 213M、10Hz 4核 425M、20Hz 4核 175M。负值 = 超出。前后处理是估算，实际以板上为准。</div>
+    <div class="callout" style="margin-top:14px">
+      <b>稀疏的收益取决于 head。</b>A 的 head 只有 80M，稀疏省的是 backbone 的大头，所以 −73%；B 的 head 591M 且稠密，占了 41%，稀疏只能省 block0/1，所以只有 −47%（64ch）/ −31%（32ch）。
+    </div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">04</span>内存：三支省峰值，稀疏再省一层</h2>
+    <p class="lede">模型合计 = 共享权重（一份）+ 最大支峰值激活（middle）+ 体素输入（最大支 M=236 ≈ 22K）。三支串行，只有一支的激活同时存活。</p>
+    <div class="grid2">
+      <div class="chart-card">
+        <div class="chart-head"><div class="chart-title">满血 64ch · KiB</div><div class="legend"><span><i style="background:var(--amber)"></i>虚线 = SRAM 2452K（含代码/栈）</span></div></div>
+        <div class="group-title">A · RadarPillar（AnchorHead）</div>
+        <div class="bar-row"><div>单支稠密</div><div class="bar-track"><div class="bar-fill dense" style="width:87.4%"></div><div class="budget-mark"></div></div><div class="bar-value">2272K</div></div>
+        <div class="bar-row"><div>三支稠密</div><div class="bar-track"><div class="bar-fill seg" style="width:60.3%"></div><div class="budget-mark"></div></div><div class="bar-value">1568K</div></div>
+        <div class="bar-row"><div>+ 稀疏</div><div class="bar-track"><div class="bar-fill sparse" style="width:51.2%"></div><div class="budget-mark"></div></div><div class="bar-value">1332K</div></div>
+        <div class="chart-note">分段 −31% · 稀疏再 −15% · 综合 −41%</div>
+        <div class="group-title">B · RadarPillar + CenterHead</div>
+        <div class="bar-row"><div>单支稠密</div><div class="bar-track"><div class="bar-fill dense" style="width:92.2%"></div><div class="budget-mark"></div></div><div class="bar-value">2396K</div></div>
+        <div class="bar-row"><div>三支稠密</div><div class="bar-track"><div class="bar-fill seg" style="width:65.1%"></div><div class="budget-mark"></div></div><div class="bar-value">1692K</div></div>
+        <div class="bar-row"><div>+ 稀疏</div><div class="bar-track"><div class="bar-fill sparse" style="width:53.0%"></div><div class="budget-mark"></div></div><div class="bar-value">1379K</div></div>
+        <div class="chart-note">分段 −29% · 稀疏再 −19% · 综合 −42%</div>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-head"><div class="chart-title">剪枝 32ch · KiB</div><div class="legend"><span><i style="background:var(--amber)"></i>虚线 = SRAM 2452K（含代码/栈）</span></div></div>
+        <div class="group-title">A · RadarPillar（AnchorHead）</div>
+        <div class="bar-row"><div>单支稠密</div><div class="bar-track"><div class="bar-fill dense" style="width:47.9%"></div><div class="budget-mark"></div></div><div class="bar-value">1246K</div></div>
+        <div class="bar-row"><div>三支稠密</div><div class="bar-track"><div class="bar-fill seg" style="width:30.0%"></div><div class="budget-mark"></div></div><div class="bar-value">779K</div></div>
+        <div class="bar-row"><div>+ 稀疏</div><div class="bar-track"><div class="bar-fill sparse" style="width:24.4%"></div><div class="budget-mark"></div></div><div class="bar-value">635K</div></div>
+        <div class="chart-note">分段 −37% · 稀疏再 −18% · 综合 −49%</div>
+        <div class="group-title">B · RadarPillar + CenterHead</div>
+        <div class="bar-row"><div>单支稠密</div><div class="bar-track"><div class="bar-fill dense" style="width:51.0%"></div><div class="budget-mark"></div></div><div class="bar-value">1326K</div></div>
+        <div class="bar-row"><div>三支稠密</div><div class="bar-track"><div class="bar-fill seg" style="width:33.0%"></div><div class="budget-mark"></div></div><div class="bar-value">859K</div></div>
+        <div class="bar-row"><div>+ 稀疏</div><div class="bar-track"><div class="bar-fill sparse" style="width:24.5%"></div><div class="budget-mark"></div></div><div class="bar-value">638K</div></div>
+        <div class="chart-note">分段 −35% · 稀疏再 −26% · 综合 −52%</div>
+      </div>
+    </div>
+    <div class="callout" style="margin-top:14px">
+      <b>为什么三支省内存：</b>峰值取最大支 middle（160×56 = 8,960 cell），而不是单支 200×80 = 16,000 cell；权重只存一份。稀疏主要压 scatter/block0/block1，concat 和 head 阶段仍稠密，所以再降 15–26%。
+      <div class="small muted" style="margin-top:6px">模型合计只算权重+激活+体素，不含代码/BSS/栈/队列/tracker；虚线是 SRAM 总量 2452K，不是模型可用上限。</div>
+    </div>
+    <table>
+      <thead><tr><th>方案</th><th class="num">模型合计</th><th class="num">剩余 SRAM</th><th class="num">扣 0.5 MiB 代码/栈</th></tr></thead>
+      <tbody>
+        <tr><td>A 64ch · 三支+稀疏</td><td class="num">1332K</td><td class="num">+1120K</td><td class="num">+608K</td></tr>
+        <tr><td>B 64ch · 三支+稀疏</td><td class="num">1379K</td><td class="num">+1073K</td><td class="num">+561K</td></tr>
+        <tr><td>A 32ch · 三支+稀疏</td><td class="num">635K</td><td class="num">+1817K</td><td class="num">+1305K</td></tr>
+        <tr><td>B 32ch · 三支+稀疏</td><td class="num">638K</td><td class="num">+1814K</td><td class="num">+1302K</td></tr>
+        <tr><td>B 32ch · head32+稀疏</td><td class="num">521K</td><td class="num">+1931K</td><td class="num">+1419K</td></tr>
+        <tr><td>A 64ch · 单支稠密</td><td class="num">2272K</td><td class="num">+180K</td><td class="num">−332K</td></tr>
+        <tr><td>B 64ch · 单支稠密</td><td class="num">2396K</td><td class="num">+56K</td><td class="num">−456K</td></tr>
+      </tbody>
+    </table>
+    <div class="chart-note">剩余 = 2452K − 模型合计；扣 0.5 MiB 是给代码/BSS/栈/队列/tracker 的占位假设（未实测）。负值 = 装不下。</div>
+    <h3>04.1 INT8 量化：省内存 75%，不省 MAC</h3>
+    <p class="lede">04 的内存表已经是 INT8 口径（权重/激活 1 B）。下面是同一配置的 FP32 对照：权重、激活、体素都 ×4，模型合计约 ×4；INT8 把内存降 75%。计算量 MAC 不变；A53 无 SDOT，INT8 的吞吐增益约 0–1.5×，不是 4×。</p>
+    <table>
+      <thead><tr><th>配置</th><th class="num">FP32 模型</th><th class="num">INT8 模型</th><th class="num">内存降幅</th><th class="num">MAC/帧</th><th class="num">INT8 算力增益</th></tr></thead>
+      <tbody>
+        <tr><td>A 64ch · 三支稠密</td><td class="num">6270K</td><td class="num">1568K</td><td class="num">−75%</td><td class="num">881.0M</td><td class="num">0–1.5×</td></tr>
+        <tr><td>A 64ch · 三支+稀疏</td><td class="num">5326K</td><td class="num">1332K</td><td class="num">−75%</td><td class="num">239.3M</td><td class="num">0–1.5×</td></tr>
+        <tr><td>B 64ch · 三支稠密</td><td class="num">6769K</td><td class="num">1692K</td><td class="num">−75%</td><td class="num">1369.8M</td><td class="num">0–1.5×</td></tr>
+        <tr><td>B 64ch · 三支+稀疏</td><td class="num">5517K</td><td class="num">1379K</td><td class="num">−75%</td><td class="num">728.1M</td><td class="num">0–1.5×</td></tr>
+        <tr><td>A 32ch · 三支+稀疏</td><td class="num">2539K</td><td class="num">635K</td><td class="num">−75%</td><td class="num">79.9M</td><td class="num">0–1.5×</td></tr>
+        <tr><td>B 32ch · 三支+稀疏</td><td class="num">2553K</td><td class="num">638K</td><td class="num">−75%</td><td class="num">395.3M</td><td class="num">0–1.5×</td></tr>
+        <tr><td>B 32ch · head32+稀疏</td><td class="num">2085K</td><td class="num">521K</td><td class="num">−75%</td><td class="num">183.3M</td><td class="num">0–1.5×</td></tr>
+      </tbody>
+    </table>
+    <div class="chart-note">FP32 模型 = 4×权重 + 4×峰值激活 + 4×体素；INT8 = 1×。INT8 的算力增益取决于内核：无 SDOT 时主要是省带宽，保守按 1.0× 计入判定。</div>
+  </section>
+
+  <section id="s5">
+    <div class="card">
+      <h2><span class="num">05</span>三支分区：near / middle / far</h2>
+      <p class="lede">按 <code>BRANCHES</code> 实际配置：三支各自分桶，重叠带 [30,34) 与 [180,184) 的点两支都收；目标按中心 x 归核心区（30→middle，180→far）。</p>
+      <div class="split">
+        <div>
+          <svg viewBox="0 0 560 300" width="100%" role="img" aria-label="三支分段示意">
+            <defs>
+              <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" y1="0" x2="0" y2="6" stroke="var(--violet)" stroke-width="2" opacity=".55"/>
+              </pattern>
+            </defs>
+            <!-- axes -->
+            <line x1="60" y1="130" x2="532" y2="130" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 4"/>
+            <!-- near: x 0-34, y -30..30 -->
+            <rect x="60" y="40" width="52" height="180" rx="4" fill="color-mix(in srgb, var(--blue) 12%, transparent)" stroke="var(--blue)" stroke-width="2"/>
+            <!-- middle: x 30-184, y -20..20 -->
+            <rect x="106" y="70" width="228" height="120" rx="4" fill="color-mix(in srgb, var(--green) 12%, transparent)" stroke="var(--green)" stroke-width="2"/>
+            <!-- far: x 180-300, y -10..10 -->
+            <rect x="332" y="100" width="188" height="60" rx="4" fill="color-mix(in srgb, var(--amber) 12%, transparent)" stroke="var(--amber)" stroke-width="2"/>
+            <!-- overlap bands -->
+            <rect x="106" y="70" width="6" height="120" fill="url(#hatch)"/>
+            <rect x="332" y="100" width="6" height="60" fill="url(#hatch)"/>
+            <!-- core boundaries -->
+            <line x1="106" y1="30" x2="106" y2="235" stroke="var(--violet)" stroke-width="1.2" stroke-dasharray="5 4"/>
+            <line x1="332" y1="30" x2="332" y2="235" stroke="var(--violet)" stroke-width="1.2" stroke-dasharray="5 4"/>
+            <!-- ego -->
+            <circle cx="64" cy="130" r="5" fill="var(--ink)"/>
+            <text x="64" y="148" font-size="10" text-anchor="middle" fill="var(--muted)">自车</text>
+            <!-- labels -->
+            <text x="86" y="28" font-size="11" font-weight="800" fill="var(--blue)">near</text>
+            <text x="86" y="42" font-size="10" fill="var(--muted)">0–34 | ±30</text>
+            <text x="86" y="55" font-size="10" fill="var(--muted)">1.0×0.5 · 40×120</text>
+            <text x="220" y="58" font-size="11" font-weight="800" fill="var(--green)">middle</text>
+            <text x="220" y="72" font-size="10" fill="var(--muted)">30–184 | ±20 · 1.0×0.8 · 160×56</text>
+            <text x="426" y="88" font-size="11" font-weight="800" fill="var(--amber)">far</text>
+            <text x="426" y="102" font-size="10" fill="var(--muted)">180–300 | ±10 · 2.0×1.0 · 64×24</text>
+            <!-- axis ticks -->
+            <g font-size="10" fill="var(--muted)">
+              <text x="60" y="250" text-anchor="middle">0</text>
+              <text x="106" y="250" text-anchor="middle">30</text>
+              <text x="112" y="264" text-anchor="middle">34</text>
+              <text x="332" y="250" text-anchor="middle">180</text>
+              <text x="338" y="264" text-anchor="middle">184</text>
+              <text x="520" y="250" text-anchor="middle">300</text>
+              <text x="296" y="282" text-anchor="middle">x (m)</text>
+              <text x="34" y="135" text-anchor="end">y</text>
+            </g>
+            <g font-size="10" fill="var(--muted)">
+              <rect x="60" y="286" width="12" height="3" fill="url(#hatch)"/>
+              <text x="78" y="291">4m 重叠带（两支都收）</text>
+              <line x1="250" y1="288" x2="262" y2="288" stroke="var(--violet)" stroke-width="1.2" stroke-dasharray="4 3"/>
+              <text x="268" y="291">核心区边界（30 / 180）</text>
+            </g>
+          </svg>
+        </div>
+        <div>
+          <table>
+            <thead><tr><th>支</th><th>分桶 x</th><th>核心 x</th><th>y</th><th>voxel</th><th>BEV</th></tr></thead>
+            <tbody>
+              <tr><td><b>near</b></td><td>0–34</td><td>0–30</td><td>±30</td><td>1.0×0.5</td><td>120×40</td></tr>
+              <tr><td><b>middle</b></td><td>30–184</td><td>30–180</td><td>±20</td><td>1.0×0.8</td><td>56×160</td></tr>
+              <tr><td><b>far</b></td><td>180–300</td><td>180–300</td><td>±10</td><td>2.0×1.0</td><td>24×64</td></tr>
+            </tbody>
+          </table>
+          <div class="chart-note">
+            三支总 cell = 15,296，单支 200×80 = 16,000 → <b>计算 ≈ 96%，几乎不变</b>。<br>
+            峰值内存取最大支 middle（8,960 cell）→ 比单支低约 44%（激活口径）。<br>
+            收益是覆盖（300m × ±30m）和格距重分配（近细远粗），不是算力。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s6">
+    <div class="card">
+      <h2><span class="num">06</span>稀疏：三支的占用率都很低，但深层仍会满</h2>
+      <p class="lede">548 训练集 40 帧抽样（非空 voxel 数，均值 / p95 / max）：near 54 / 80 / 88；middle 135 / 218 / 236；far 14 / 49 / 57。三支合计 203 / 318 / 342。</p>
+      <table class="occ-table">
+        <thead><tr><th>支</th><th class="num">M（mean）</th><th>block0</th><th>block1</th><th>block2</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>near</b> 120×40</td><td class="num">54</td>
+            <td><div class="mini-track"><div class="mini-fill" style="width:4.5%"></div></div><span class="small muted">1,200 cell · 4.5%</span></td>
+            <td><div class="mini-track"><div class="mini-fill" style="width:18%"></div></div><span class="small muted">300 cell · 18%</span></td>
+            <td><div class="mini-track"><div class="mini-fill full" style="width:72%"></div></div><span class="small muted">75 cell · 72%</span></td>
+          </tr>
+          <tr>
+            <td><b>middle</b> 56×160</td><td class="num">135</td>
+            <td><div class="mini-track"><div class="mini-fill" style="width:6.0%"></div></div><span class="small muted">2,240 cell · 6.0%</span></td>
+            <td><div class="mini-track"><div class="mini-fill" style="width:24%"></div></div><span class="small muted">560 cell · 24%</span></td>
+            <td><div class="mini-track"><div class="mini-fill full" style="width:96%"></div></div><span class="small muted">140 cell · 96%</span></td>
+          </tr>
+          <tr>
+            <td><b>far</b> 24×64</td><td class="num">14</td>
+            <td><div class="mini-track"><div class="mini-fill" style="width:3.6%"></div></div><span class="small muted">384 cell · 3.6%</span></td>
+            <td><div class="mini-track"><div class="mini-fill" style="width:15%"></div></div><span class="small muted">96 cell · 15%</span></td>
+            <td><div class="mini-track"><div class="mini-fill full" style="width:58%"></div></div><span class="small muted">24 cell · 58%</span></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="callout" style="margin-top:10px">
+        <b>关键限制没变：</b>block2 的 cell 太少（near 75 / middle 140 / far 24），M 接近或超过 cell 数 → 深层几乎全占用；deblock 又把特征铺回 block0 尺寸，所以 <b>block2、deblock、head 都是稠密的</b>，稀疏只能省 block0/block1。
+      </div>
+      <div class="grid2" style="margin-top:12px">
+        <div class="chart-card">
+          <div class="chart-head"><div class="chart-title">稀疏后的 MAC</div></div>
+          <table>
+            <thead><tr><th>基座</th><th class="num">稠密</th><th class="num">稀疏</th><th class="num">降幅</th></tr></thead>
+            <tbody>
+              <tr><td>A · Anchor 64ch</td><td class="num">881M</td><td class="num">239M</td><td class="num">−73%</td></tr>
+              <tr><td>B · Center 64ch</td><td class="num">1370M</td><td class="num">728M</td><td class="num">−47%</td></tr>
+              <tr><td>A · Anchor 32ch</td><td class="num">257M</td><td class="num">79.9M</td><td class="num">−69%</td></tr>
+              <tr><td>B · Center 32ch</td><td class="num">572M</td><td class="num">395M</td><td class="num">−31%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="chart-card">
+          <div class="chart-head"><div class="chart-title">实现风险</div></div>
+          <ul class="clean small">
+            <li>A53 裸机没有 spconv，需自己写 gather/scatter；不规则访存把 NEON 效率从 50–70% 拉到 20–40%。</li>
+            <li>保稀疏语义要重训；标准 stride-2 稀疏收益接近零。</li>
+            <li>submanifold 下中心 cell 无 pillar 会漏检，head 前要膨胀 1–2 cell。</li>
+            <li>三支分别做 attention/scatter，固定开销 ×3；M 很小时尤其明显。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s7">
+    <div class="card">
+      <h2><span class="num">07</span>叠加：三支下接近相乘，真正稀释的是 head</h2>
+      <p class="lede">三支分块几乎不缩总面积（96%），所以稀疏的边际收益基本不变；分块和稀疏接近相乘。真正的上限来自 CenterHead 的稠密大头。</p>
+      <div class="eq-row">
+        <div class="name">A · Anchor 64ch</div>
+        <span class="eq-box">分块 <b>1.05×</b></span><span class="eq-op">×</span>
+        <span class="eq-box">稀疏 <b>3.76×</b></span><span class="eq-op">≈</span>
+        <span class="eq-box">理想 <b>3.93×</b></span><span class="eq-op">→</span>
+        <span class="eq-box actual">实际 <b>3.86×</b></span>
+      </div>
+      <div class="eq-row">
+        <div class="name">B · Center 64ch</div>
+        <span class="eq-box">分块 <b>1.05×</b></span><span class="eq-op">×</span>
+        <span class="eq-box">稀疏 <b>1.90×</b></span><span class="eq-op">≈</span>
+        <span class="eq-box">理想 <b>1.98×</b></span><span class="eq-op">→</span>
+        <span class="eq-box actual">实际 <b>1.97×</b></span>
+      </div>
+      <div class="eq-row">
+        <div class="name">A · Anchor 32ch</div>
+        <span class="eq-box">分块 <b>1.05×</b></span><span class="eq-op">×</span>
+        <span class="eq-box">稀疏 <b>3.27×</b></span><span class="eq-op">≈</span>
+        <span class="eq-box">理想 <b>3.42×</b></span><span class="eq-op">→</span>
+        <span class="eq-box actual">实际 <b>3.36×</b></span>
+      </div>
+      <div class="eq-row">
+        <div class="name">B · Center 32ch</div>
+        <span class="eq-box">分块 <b>1.05×</b></span><span class="eq-op">×</span>
+        <span class="eq-box">稀疏 <b>1.45×</b></span><span class="eq-op">≈</span>
+        <span class="eq-box">理想 <b>1.52×</b></span><span class="eq-op">→</span>
+        <span class="eq-box actual">实际 <b>1.52×</b></span>
+      </div>
+      <div class="chart-note">A 的 head 小（80M），稀疏乘得多；B 的 head 大（591M），稀疏被稀释。分块本身不是乘数，主要是内存/覆盖优化。</div>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">08</span>可行性：A 好部署，B 需要剪枝 + head32</h2>
+    <p class="lede">conv 段时间按 2 核 2.5–5 GMAC/s、4 核 5–10 GMAC/s；全链另加 VFE/attention/pillar 化/NMS 约 10–25ms（未实测）。</p>
+    <div class="callout" style="margin-bottom:14px">
+      <b>为什么和之前“OK”的印象不一致：</b>v2 文档的算力结论建立在“INT8 4 核 29–58 GOPS”上；项目 2026-09-15 勘误明确 A53 无 SDOT，真实工程吞吐约 5–10 GMAC/s（4 核），低了约 3–6 倍。按新口径，B 64ch + 三支 + 稀疏 728M 在 4 核 10Hz 是临界（73–146ms conv）；B 32ch + 三支 + 稀疏 395M 才是“临界 OK”的那档。三支本身不改变算力（96%），差异来自 INT8 吞吐口径。
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <b style="font-size:13px">A · AnchorHead + 三支 + 稀疏</b>
+          <span class="badge green">64ch: 239M · 32ch: 79.9M</span>
+        </div>
+        <div class="matrix">
+          <div></div><div class="head">2 核</div><div class="head">4 核</div>
+          <div class="head">10 Hz</div>
+          <div class="cell warn"><div class="sym">△</div><div class="t">64ch 58–121ms<br>32ch 26–57ms</div></div>
+          <div class="cell ok"><div class="sym">✓</div><div class="t">64ch 34–73ms<br>32ch 18–41ms</div></div>
+          <div class="head">20 Hz</div>
+          <div class="cell bad"><div class="sym">✗/△</div><div class="t">64ch 58–121ms<br>32ch 26–57ms</div></div>
+          <div class="cell ok"><div class="sym">✓</div><div class="t">64ch 34–73ms<br>32ch 18–41ms</div></div>
+        </div>
+        <div class="chart-note">32ch 在 2 核 20Hz 也临界可行；64ch 建议 4 核。</div>
+      </div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <b style="font-size:13px">B · CenterHead + 三支 + 稀疏</b>
+          <span class="badge amber">64ch: 728M · 32ch: 395M</span>
+        </div>
+        <div class="matrix">
+          <div></div><div class="head">2 核</div><div class="head">4 核</div>
+          <div class="head">10 Hz</div>
+          <div class="cell bad"><div class="sym">✗/△</div><div class="t">64ch 156–316ms<br>32ch 89–183ms</div></div>
+          <div class="cell warn"><div class="sym">△</div><div class="t">64ch 83–171ms<br>32ch 50–104ms</div></div>
+          <div class="head">20 Hz</div>
+          <div class="cell bad"><div class="sym">✗</div><div class="t">—</div></div>
+          <div class="cell bad"><div class="sym">✗</div><div class="t">—</div></div>
+        </div>
+        <div class="chart-note">B 的 20Hz 需要 head 64→32：32ch + head32 + 稀疏 183M，4 核 28–62ms，20Hz 临界可行。</div>
+      </div>
+    </div>
+    <h3>08.1 64ch CenterHead + 三支 + 稀疏怎么跑</h3>
+    <table>
+      <thead><tr><th>方法</th><th class="num">MAC/帧</th><th class="num">模型</th><th class="num">4核 10Hz</th><th class="num">4核 20Hz</th><th>代价</th></tr></thead>
+      <tbody>
+        <tr><td>64ch 原样 + 4核 + 优化内核</td><td class="num">728M</td><td class="num">1379K</td><td class="num">△（需 ~10 GMAC/s）</td><td class="num">✗</td><td>CFAR 交还 BBIP；内核接近上限</td></tr>
+        <tr><td>64ch + head 64→32</td><td class="num">410M</td><td class="num">1213K</td><td class="num">✓/△</td><td class="num">✗</td><td>重训 head</td></tr>
+        <tr><td>64ch + head32 + 砍 far + middle y 1.0</td><td class="num">~224M</td><td class="num">~1067K</td><td class="num">✓</td><td class="num">△/✓</td><td>重训；丢 180–300m；middle y 0.8→1.0</td></tr>
+        <tr><td>32ch + head32</td><td class="num">183M</td><td class="num">521K</td><td class="num">✓</td><td class="num">△</td><td>重训 backbone + head</td></tr>
+        <tr><td>32ch 原样</td><td class="num">395M</td><td class="num">638K</td><td class="num">△/✓</td><td class="num">✗</td><td>重训 backbone</td></tr>
+      </tbody>
+    </table>
+    <div class="chart-note">4 核 = CFAR 交还 BBIP；时间含 10–25ms 前后处理。64ch 原样在乐观内核（10 GMAC/s）下 10Hz 可行，保守 5 GMAC/s 不够。最稳的 64ch 路线是 head32 + 砍 far/coarsen middle；最简 20Hz 路线是 32ch + head32。</div>
+  </section>
+
+  <section id="s9">
+    <div class="card">
+      <h2><span class="num">09</span>建议路径：先拿内存，再拿算力</h2>
+      <div class="phase">
+        <div class="p">
+          <h3>Phase 1 · 低风险</h3>
+          <div class="num">B 572M / 859K</div>
+          <div class="d">32ch + 三支 + INT8 + 融合运行时<br>A 257M / 779K · 4 核 10Hz，2 核临界</div>
+        </div>
+        <div class="p">
+          <h3>Phase 2 · 中风险</h3>
+          <div class="num">B 360M / 183M</div>
+          <div class="d">CenterHead 64→32（稀疏后 183M）<br>A 的 head 已经很小，不需要这步</div>
+        </div>
+        <div class="p">
+          <h3>Phase 3 · 高风险</h3>
+          <div class="num">B 395M → 183M</div>
+          <div class="d">block0 → block1 稀疏<br>A 可到 79.9M；先做 gather 微基准</div>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:12px">
+        <b>不要做的事：</b>不要把三支分段当算力优化（只省 4%）；不要把 INT8 当算力加速；不要指望稀疏单独救活满血 CenterHead；不要在未实测代码/栈占用前承诺“2 MiB 能装下”。
+      </div>
+    </div>
+  </section>
+
+  <section id="s10">
+    <div class="card">
+      <h2><span class="num">10</span>风险与未验证项</h2>
+      <div class="grid2">
+        <div>
+          <h3>三支与精度</h3>
+          <ul class="clean">
+            <li><b>三支固定开销：</b>VFE / attention / scatter 各跑 3 遍；M 小（54/135/14）时，固定开销占比高，需实测。</li>
+            <li><b>共享权重：</b>只存一份；若 <code>SHARE_WEIGHTS=false</code>，权重 ×3（约 2.36 MiB），不可行。</li>
+            <li><b>分支不均衡：</b>middle 支占大头；总延迟是三支之和，不是最大值。</li>
+            <li><b>远支稀疏：</b>far 支目标/点都很少，可能大部分是固定开销。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>稀疏与平台</h3>
+          <ul class="clean">
+            <li><b>A53 无 SDOT：</b>INT8 内核实际 MAC/cycle 仍需板上微基准。</li>
+            <li><b>稀疏内核：</b>gather/scatter 效率、最坏帧 M、SRAM 总线宽度都未验证。</li>
+            <li><b>空中心：</b>submanifold 下中心 cell 无 pillar 会漏检，head 前要膨胀活跃集。</li>
+            <li><b>代码/栈/队列/tracker：</b>真实占用未测，决定 2.39 MiB 里还剩多少。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2><span class="num">A</span>附录：完整矩阵</h2>
+      <h3>计算量（MAC/帧）</h3>
+      <table>
+        <thead><tr><th>基座</th><th>通道</th><th class="num">单支稠密</th><th class="num">三支稠密</th><th class="num">三支+稀疏</th><th class="num">综合降幅</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="2">A · RadarPillar（AnchorHead）</td><td>64ch</td><td class="num">921.6M</td><td class="num">881.0M</td><td class="num"><b>239.3M</b></td><td class="num">−74%</td></tr>
+          <tr><td>32ch</td><td class="num">268.8M</td><td class="num">257.0M</td><td class="num"><b>79.9M</b></td><td class="num">−70%</td></tr>
+          <tr><td rowspan="2">B · RadarPillar + CenterHead</td><td>64ch</td><td class="num">1432.8M</td><td class="num">1369.8M</td><td class="num"><b>728.1M</b></td><td class="num">−49%</td></tr>
+          <tr><td>32ch</td><td class="num">598.8M</td><td class="num">572.4M</td><td class="num"><b>395.3M</b></td><td class="num">−34%</td></tr>
+        </tbody>
+      </table>
+      <h3>内存（模型合计 KiB）</h3>
+      <table>
+        <thead><tr><th>基座</th><th>通道</th><th class="num">单支稠密</th><th class="num">三支稠密</th><th class="num">三支+稀疏</th><th class="num">综合降幅</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="2">A · RadarPillar（AnchorHead）</td><td>64ch</td><td class="num">2272K</td><td class="num">1568K</td><td class="num"><b>1332K</b></td><td class="num">−41%</td></tr>
+          <tr><td>32ch</td><td class="num">1246K</td><td class="num">779K</td><td class="num"><b>635K</b></td><td class="num">−49%</td></tr>
+          <tr><td rowspan="2">B · RadarPillar + CenterHead</td><td>64ch</td><td class="num">2396K</td><td class="num">1692K</td><td class="num"><b>1379K</b></td><td class="num">−42%</td></tr>
+          <tr><td>32ch</td><td class="num">1326K</td><td class="num">859K</td><td class="num"><b>638K</b></td><td class="num">−52%</td></tr>
+        </tbody>
+      </table>
+      <h3>三支几何与占用（548 训练集 40 帧抽样）</h3>
+      <table>
+        <thead><tr><th>支</th><th class="num">分桶 x</th><th class="num">核心 x</th><th class="num">y</th><th class="num">voxel</th><th class="num">BEV</th><th class="num">M mean/p95/max</th></tr></thead>
+        <tbody>
+          <tr><td>near</td><td class="num">0–34</td><td class="num">0–30</td><td class="num">±30</td><td class="num">1.0×0.5</td><td class="num">120×40</td><td class="num">54 / 80 / 88</td></tr>
+          <tr><td>middle</td><td class="num">30–184</td><td class="num">30–180</td><td class="num">±20</td><td class="num">1.0×0.8</td><td class="num">56×160</td><td class="num">135 / 218 / 236</td></tr>
+          <tr><td>far</td><td class="num">180–300</td><td class="num">180–300</td><td class="num">±10</td><td class="num">2.0×1.0</td><td class="num">24×64</td><td class="num">14 / 49 / 57</td></tr>
+        </tbody>
+      </table>
+      <div class="chart-note">模型合计 = 共享权重（一份）+ 最大支峰值激活（middle）+ 体素输入（M=236 ≈ 22K）。非实测；单支 baseline 为 200×80、M=197（同 40 帧）。</div>
+    </div>
+  </section>
+
+  <footer>
+    数据来源：<code>msrv2_transform_backbone_veltrunk_gt548_normal.yaml</code>（三支配置）、<code>pcdet/models/detectors/transform_backbone.py</code>、<code>note/项目知识库.md</code>（A53 勘误）、548 训练集 40 帧 POINTS 抽样（per-branch voxel 统计）。<br>
+    口径：INT8 1B/权重/激活；三支共享权重、串行执行；峰值取最大支 middle；2 核 2.5–5 GMAC/s、4 核 5–10 GMAC/s；全链另加 10–25ms。分析估算，非实测。
+  </footer>
+</div>
+</body>
+</html>

@@ -8,6 +8,10 @@
 
 ---
 
+## 项目知识入口
+
+数据与模型规范、训练评估、实验口径、Tracker 和部署结论统一维护于 [项目知识库](note/项目知识库.md)。下文 VoD 数字为历史展示口径；checkpoint 复测差异及证据限制见 [实验结论与选型](note/项目知识库.md#experiments)。
+
 ## 核心结果一览
 
 | 方法 | 汽车 | 行人 | 骑车人 | mAP_3D (R11) |
@@ -22,7 +26,7 @@
 | PointPillars 基线 | 37.9 | 31.2 | 65.7 | 45.0 |
 
 最优权重：`output/cfgs/vod_models/vod_radarpillar_rot/paper_faithful_rot_s3/ckpt/checkpoint_best.pth`
-完整的消融实验、按种子的训练日志、超参数表见 [`experiments/RESULTS.md`](experiments/RESULTS.md)。
+完整的消融实验、按种子的训练日志、超参数与证据边界见 [项目知识库](note/项目知识库.md#experiments)；原历史 `experiments/RESULTS.md` 当前不在仓库。
 
 ---
 

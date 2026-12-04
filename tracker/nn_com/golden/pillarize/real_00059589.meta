@@ -1,0 +1,16 @@
+op pillarize
+case real_00059589
+dtype f32
+shape_in 1 6 495 1
+shape_out 1 1 222 19
+tol_abs 1e-05
+tol_rel 0.0001
+voxel 1 0.5 20
+pc_range 0 -20 -10 200 20 10
+max_pts 16
+max_voxels 3096
+grid 200 80
+order first_occ
+frame 00059589
+split testing
+n_pillars 222

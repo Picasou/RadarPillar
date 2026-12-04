@@ -41,6 +41,11 @@ class PillarAttention(nn.Module):
             pillar_features = batch_dict['pillar_features'] # (num_pillars, C)
             coords = batch_dict['voxel_coords']             # (num_pillars, 4) [batch_idx, z, y, x]
 
+            # 空批次守卫: 整帧无回波(如 MSR_548_1027 testing 有 48 帧空 POINTS) → voxel 化后 0 pillar,
+            # 空张量上 coords[:, 0].max() 会 RuntimeError; 直接跳过 attention, 下游 BEV 全零 → 该帧合理输出无检出
+            if pillar_features.numel() == 0:
+                return batch_dict
+
             batch_size = coords[:, 0].max().int().item() + 1
 
             # 修改 4：摆脱 for 循环，改用 masked padding 方案

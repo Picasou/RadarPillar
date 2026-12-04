@@ -20,6 +20,10 @@ def main():
     parser.add_argument('--data_path', type=str,
                         default='/mnt/d/DataSet/MSRv1',
                         help='root data path; also used as save_path (must match YAML INFO_PATH resolution)')
+    parser.add_argument('--skip_gt_database', action='store_true',
+                        help='skip gt_database/dbinfos generation (gt_sampling disabled configs)')
+    parser.add_argument('--workers', type=int, default=4,
+                        help='thread workers for info generation')
     args = parser.parse_args()
 
     # class_names 硬编码:dataset yaml 无此 key;类别名即 LABELS type 字段的 str() 值
@@ -44,7 +48,8 @@ def main():
         class_names=class_names,
         data_path=data_path,
         save_path=save_path,
-        workers=4,
+        workers=args.workers,
+        build_gt_database=not args.skip_gt_database,
     )
     print('=== done ===')
 

@@ -83,7 +83,9 @@ class TransformBackbone(PointPillar):
             total = sum((entry[0] for entry in losses), batch_dict['gt_boxes'].new_zeros(()))
             tb = {f'{name}_{key}': value for _, values, name in losses for key, value in values.items()}
             return {'loss': total}, tb, {}
-        return self._merge_predictions(predictions)
+        # tools/test.py 的约定是 (pred_dicts, ret_dict); ret_dict 供 statistics_info 读 recall 字段,
+        # classless 中心距评测不需要它, 给空 dict (statistics_info 用 .get 取默认 0) 即可
+        return self._merge_predictions(predictions), {}
 
     def _merge_predictions(self, branch_predictions):
         """

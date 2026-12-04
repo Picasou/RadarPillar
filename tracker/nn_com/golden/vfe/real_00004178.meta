@@ -1,0 +1,14 @@
+op vfe
+case real_00004178
+dtype f32
+shape_in 1 6 199 16
+shape_out 1 32 199 1
+tol_abs 1e-05
+tol_rel 0.0001
+bn_eps 0.001
+pad_rows 0
+relu 1
+max_include_pad 1
+feat_order x y z dop_x_gnd dop_y_gnd rcs cluster_x cluster_y cluster_z center_x center_y center_z
+frame 00004178
+split testing

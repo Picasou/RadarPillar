@@ -97,7 +97,7 @@ def draw_gaussian_to_heatmap_voxels(heatmap, distances, radius, k=1):
 
 
 @numba.jit(nopython=True)
-def circle_nms(dets, thresh):
+def circle_nms(dets, thresh, wx=1.0, wy=1.0):
     x1 = dets[:, 0]
     y1 = dets[:, 1]
     scores = dets[:, 2]
@@ -114,8 +114,8 @@ def circle_nms(dets, thresh):
             j = order[_j]
             if suppressed[j] == 1:
                 continue
-            # calculate center distance between i and j box
-            dist = (x1[i] - x1[j]) ** 2 + (y1[i] - y1[j]) ** 2
+            # 加权中心距平方: wx/wy 为 x/y 方向权重 (1,1)=各向同性欧氏距离平方
+            dist = wx * (x1[i] - x1[j]) ** 2 + wy * (y1[i] - y1[j]) ** 2
 
             # ovr = inter / areas[j]
             if dist <= thresh:
@@ -123,15 +123,104 @@ def circle_nms(dets, thresh):
     return keep
 
 
-def _circle_nms(boxes, min_radius, post_max_size=83):
+def _circle_nms(boxes, min_radius, post_max_size=83, wx=1.0, wy=1.0):
     """
-    NMS according to center distance
+    NMS according to weighted squared center distance
     """
-    keep = np.array(circle_nms(boxes.cpu().numpy(), thresh=min_radius))[:post_max_size]
+    keep = np.array(circle_nms(boxes.cpu().numpy(), thresh=min_radius, wx=wx, wy=wy))[:post_max_size]
 
     keep = torch.from_numpy(keep).long().to(boxes.device)
 
     return keep
+
+
+@numba.jit(nopython=True)
+def velocity_ellipse_nms(dets, thresh, half_len, half_wid, min_speed, fallback_sq):
+    # dets: (N,5) [x, y, score, vx, vy]; 高分候选速度方向定长轴, 半轴 half_len/half_wid
+    x1 = dets[:, 0]
+    y1 = dets[:, 1]
+    scores = dets[:, 2]
+    vx = dets[:, 3]
+    vy = dets[:, 4]
+    order = scores.argsort()[::-1].astype(np.int32)  # highest->lowest
+    ndets = dets.shape[0]
+    suppressed = np.zeros((ndets), dtype=np.int32)
+    inv_len = 1.0 / half_len
+    inv_wid = 1.0 / half_wid
+    keep = []
+    for _i in range(ndets):
+        i = order[_i]
+        if suppressed[i] == 1:
+            continue
+        keep.append(i)
+        vxi = vx[i]
+        vyi = vy[i]
+        speed_i = np.sqrt(vxi * vxi + vyi * vyi)
+        if (not np.isfinite(speed_i)) or speed_i == 0.0 or (speed_i < min_speed):
+            # 低速/非有限速度: 回退圆形, dist_sq <= fallback_sq 抑制
+            for _j in range(_i + 1, ndets):
+                j = order[_j]
+                if suppressed[j] == 1:
+                    continue
+                dist_sq = (x1[i] - x1[j]) ** 2 + (y1[i] - y1[j]) ** 2
+                if dist_sq <= fallback_sq:
+                    suppressed[j] = 1
+        else:
+            ux = vxi / speed_i
+            uy = vyi / speed_i
+            for _j in range(_i + 1, ndets):
+                j = order[_j]
+                if suppressed[j] == 1:
+                    continue
+                dx = x1[j] - x1[i]
+                dy = y1[j] - y1[i]
+                # 旋转到胜者速度坐标系: u 沿速度方向, v 正交
+                u = dx * ux + dy * uy
+                v = -dx * uy + dy * ux
+                d_sq = (u * inv_len) ** 2 + (v * inv_wid) ** 2
+                if d_sq <= thresh:
+                    suppressed[j] = 1
+    return keep
+
+
+def _velocity_ellipse_nms(dets, thresh=1.0, ellipse_length=5.0, ellipse_width=2.0,
+                          min_speed=0.5, fallback_radius=1.0, post_max_size=83):
+    """
+    点目标方向去重: 返回保留索引, 低速或异常速度回退圆形
+    """
+    thresh = float(thresh)
+    ellipse_length = float(ellipse_length)
+    ellipse_width = float(ellipse_width)
+    min_speed = float(min_speed)
+    fallback_radius = float(fallback_radius)
+    if not np.isfinite(ellipse_length) or not ellipse_length > 0:
+        raise ValueError(f'NMS_ELLIPSE_LENGTH must be > 0, got {ellipse_length}')
+    if not np.isfinite(ellipse_width) or not ellipse_width > 0:
+        raise ValueError(f'NMS_ELLIPSE_WIDTH must be > 0, got {ellipse_width}')
+    if not np.isfinite(thresh) or not thresh > 0:
+        raise ValueError(f'NMS_ELLIPSE_THRESH must be > 0, got {thresh}')
+    if not np.isfinite(min_speed) or not min_speed >= 0:
+        raise ValueError(f'NMS_ELLIPSE_MIN_SPEED must be >= 0, got {min_speed}')
+    if not np.isfinite(fallback_radius) or not fallback_radius > 0:
+        raise ValueError(f'NMS_ELLIPSE_FALLBACK_RADIUS must be > 0, got {fallback_radius}')
+
+    if dets.numel() == 0:
+        return torch.zeros(0, dtype=torch.long, device=dets.device)
+
+    # 单次搬运 GPU→CPU→numpy; 非有限位置或分数候选直接筛掉
+    dets_np = dets.cpu().numpy()
+    valid_idx = np.nonzero(np.isfinite(dets_np[:, :3]).all(axis=1))[0]
+    if valid_idx.size == 0:
+        return torch.zeros(0, dtype=torch.long, device=dets.device)
+
+    keep = velocity_ellipse_nms(
+        dets_np[valid_idx], thresh=thresh,
+        half_len=ellipse_length / 2.0, half_wid=ellipse_width / 2.0,
+        min_speed=min_speed, fallback_sq=fallback_radius ** 2)
+
+    # 核内索引是筛后数组索引, 映射回原始输入索引再截断
+    keep = valid_idx[np.array(keep)][:post_max_size]
+    return torch.from_numpy(keep).long().to(dets.device)
 
 
 def _gather_feat(feat, ind, mask=None):

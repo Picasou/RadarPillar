@@ -1,0 +1,15 @@
+op conv2d
+case syn_11_k3s2_c32x32_h40w40
+dtype f32
+shape_in 1 32 40 40
+shape_out 1 32 20 20
+tol_abs 1e-05
+tol_rel 0.0001
+k 3
+s 2
+prepad 1
+pad 0
+relu 1
+bn_eps 0
+seed 1245
+synth 1

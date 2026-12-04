@@ -14,6 +14,14 @@ class PointPillarScatter(nn.Module):
     def forward(self, batch_dict, **kwargs):
         pillar_features, coords = batch_dict['pillar_features'], batch_dict['voxel_coords']
         batch_spatial_features = []
+        # 空批次守卫: 整帧无回波(如 MSR_548_1027 testing 有 48 帧空 POINTS) → 0 pillar,
+        # 空张量上 coords[:, 0].max() 会 RuntimeError; 直接输出全零 BEV 特征, 该帧合理无检出
+        if pillar_features.numel() == 0:
+            batch_size = batch_dict.get('batch_size', 1)
+            batch_dict['spatial_features'] = torch.zeros(
+                batch_size, self.num_bev_features * self.nz, self.ny, self.nx,
+                dtype=pillar_features.dtype, device=pillar_features.device)
+            return batch_dict
         batch_size = batch_dict.get('batch_size')
         if batch_size is None:
             batch_size = coords[:, 0].max().int().item() + 1

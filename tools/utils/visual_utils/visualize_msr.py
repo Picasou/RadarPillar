@@ -227,7 +227,7 @@ def main():
     parser.add_argument('--ckpt', type=str, default=None, help='checkpoint(best.pth)')
     parser.add_argument('--split', type=str, default='training',
                         choices=['training', 'val', 'testing', 'both'],
-                        help='both=training+val 各抽 num 帧')
+                        help='both=training+holdout 各抽 num 帧(cfg 有 val 用 val, 否则用 testing)')
     parser.add_argument('--num', type=int, default=6, help='每个 split 自动选帧数量')
     parser.add_argument('--indices', type=str, nargs='*', default=None,
                         help='显式帧号列表(给出则忽略 --split 自动选帧,但仍读该 split)')
@@ -247,7 +247,17 @@ def main():
     from check_msr import make_full_cfg
     from viz_common import build_viz_net, infer_sample_ids
 
-    splits = ['training', 'val'] if args.split == 'both' else [args.split]
+    # 'both' 展开感知数据集 cfg: 定义了 val → training+val; MSR 系两段式(train/test) → training+testing
+    splits = [args.split]
+    if args.split == 'both':
+        splits = ['training', 'val']
+        if args.cfg_file is not None:
+            from easydict import EasyDict
+            from pcdet.config import cfg_from_yaml_file
+            mcfg0 = cfg_from_yaml_file(Path(args.cfg_file), EasyDict())
+            vals = set(mcfg0.DATA_CONFIG.DATA_SPLIT.values())
+            if 'val' not in vals and 'testing' in vals:
+                splits = ['training', 'testing']
     out_dir = Path(args.out_dir) if args.out_dir else (
         Path('output/res_viz') / (Path(args.cfg_file).stem if args.cfg_file else 'msr_data'))
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -29,11 +29,16 @@ def build(cfg: Cfg) -> None:
     subprocess.run(cmd, cwd=str(ARIES / 'tracker'), check=True)
 
 
-def replay(cfg: Cfg, seq: str) -> None:
-    """单序列回灌: 参数全部来自 cfg (vds/delay/cycle/模型路径)."""
+def replay(cfg: Cfg, seq: str) -> bool:
+    """单序列回灌: 参数全部来自 cfg; overlap=0 且产物已存在时跳过, 返回是否实际执行."""
+    # 生效后缀: overlap=1 覆盖原始 00000, 否则另存 SIL.out_suffix
+    suffix = '00000' if cfg.RUN.overlap == 1 else cfg.SIL.out_suffix
+    if cfg.RUN.overlap != 1 and (Path(seq) / 'radar.default' / f'0200.{suffix}.bin').exists():
+        print(f'[sil] skip (exists): {seq} 0200.{suffix}.bin')
+        return False
     v = cfg.RUN.vds
     model = cfg.SIL.onnx_path if cfg.SIL.backend == 'ORT' else cfg.SIL.xmodel_path
-    cmd = [str(BIN), '--seq', seq, '--suffix', cfg.SIL.out_suffix,
+    cmd = [str(BIN), '--seq', seq, '--suffix', suffix,
            '--cycle-s', str(v.cycle_s), '--delay', str(cfg.RUN.delay),
            '--orientation', str(v.oritation), '--xpos', str(v.x_pos_m),
            '--ypos', str(v.y_pos_m), '--zpos', str(v.z_pos_m),
@@ -44,13 +49,15 @@ def replay(cfg: Cfg, seq: str) -> None:
     if model:
         cmd += ['--model', model]
     subprocess.run(cmd, check=True)
+    return True
 
 
 def read_trks(seq: str, cfg: Cfg) -> list[list]:
     """0200/0201 落盘 → 逐帧 Trk 鸭子对象 (反量化 + 类别逆映射 + obstacle 过滤)."""
     d = Path(seq) / 'radar.default'
-    heads = struct_read(str(d / f'0200.{cfg.SIL.out_suffix}.bin'), Raw_TrkHead)
-    recs = struct_read(str(d / f'0201.{cfg.SIL.out_suffix}.bin'), Raw_Trk)
+    suffix = '00000' if cfg.RUN.overlap == 1 else cfg.SIL.out_suffix
+    heads = struct_read(str(d / f'0200.{suffix}.bin'), Raw_TrkHead)
+    recs = struct_read(str(d / f'0201.{suffix}.bin'), Raw_Trk)
     frames, off = [], 0
     for h in heads:
         n = h.trk_num
@@ -97,9 +104,20 @@ def main() -> None:
     cfg.isvalid()
     if cfg.SIL.build and not args.no_build:
         build(cfg)
+    produced = []
     for seq in cfg.DATA.paths:
-        replay(cfg, seq)
+        if replay(cfg, seq):
+            produced.append(seq)
     res = evaluate(cfg)
+    # save=0: 航迹bin不留档 (C 链恒写, 读回评估后删本次产出; 跳过的旧产物不动)
+    if cfg.RUN.save == 0:
+        suffix = '00000' if cfg.RUN.overlap == 1 else cfg.SIL.out_suffix
+        for seq in produced:
+            for num in ('0200', '0201'):
+                p = Path(seq) / 'radar.default' / f'{num}.{suffix}.bin'
+                if p.exists():
+                    p.unlink()
+                    print('[sil] removed (save=0):', p)
     out = Path(args.cfg).with_suffix('.sil_report.json')
     out.write_text(json.dumps(res, ensure_ascii=False, indent=2, default=str))
     print('[sil] report ->', out)

@@ -1,0 +1,397 @@
+# nn_com 对拍报告
+# 判定: fp32 |d| <= tol_abs + tol_rel*|ref|, 整数逐位; 容差见 SPEC §8
+pillarize        real_00061388                      max_abs 0              196/196 PASS
+vfe              real_00061388                      max_abs 3.57628e-07    672/672 PASS
+vfe              real_00061388                      neon-ref max_abs 0              672/672 PASS
+attention        real_00061388                      max_abs 2.38419e-07    672/672 PASS
+attention        real_00061388                      neon-ref max_abs 1.49012e-07    672/672 PASS
+scatter          real_00061388                      max_abs 0              512000/512000 PASS
+decode_nms       real_00061388                      max_abs 1.90735e-06    11/11 PASS
+pillarize        real_00013714                      max_abs 0              550/550 PASS
+vfe              real_00013714                      max_abs 4.76837e-07    1888/1888 PASS
+vfe              real_00013714                      neon-ref max_abs 0              1888/1888 PASS
+attention        real_00013714                      max_abs 2.38419e-07    1888/1888 PASS
+attention        real_00013714                      neon-ref max_abs 2.38419e-07    1888/1888 PASS
+scatter          real_00013714                      max_abs 0              512000/512000 PASS
+decode_nms       real_00013714                      max_abs 9.53674e-07    51/51 PASS
+pillarize        real_00047017                      max_abs 0              1000/1000 PASS
+vfe              real_00047017                      max_abs 9.53674e-07    3296/3296 PASS
+vfe              real_00047017                      neon-ref max_abs 0              3296/3296 PASS
+attention        real_00047017                      max_abs 2.68221e-07    3296/3296 PASS
+attention        real_00047017                      neon-ref max_abs 2.38419e-07    3296/3296 PASS
+scatter          real_00047017                      max_abs 0              512000/512000 PASS
+decode_nms       real_00047017                      max_abs 2.98023e-08    26/26 PASS
+pillarize        real_00038245                      max_abs 0              1201/1201 PASS
+vfe              real_00038245                      max_abs 9.53674e-07    4096/4096 PASS
+vfe              real_00038245                      neon-ref max_abs 0              4096/4096 PASS
+attention        real_00038245                      max_abs 4.76837e-07    4096/4096 PASS
+attention        real_00038245                      neon-ref max_abs 4.76837e-07    4096/4096 PASS
+scatter          real_00038245                      max_abs 0              512000/512000 PASS
+decode_nms       real_00038245                      max_abs 9.53674e-07    26/26 PASS
+pillarize        real_00009244                      max_abs 0              1333/1333 PASS
+vfe              real_00009244                      max_abs 7.15256e-07    4352/4352 PASS
+vfe              real_00009244                      neon-ref max_abs 0              4352/4352 PASS
+attention        real_00009244                      max_abs 2.98023e-07    4352/4352 PASS
+attention        real_00009244                      neon-ref max_abs 2.08616e-07    4352/4352 PASS
+scatter          real_00009244                      max_abs 0              512000/512000 PASS
+decode_nms       real_00009244                      max_abs 9.53674e-07    86/86 PASS
+pillarize        real_00001356                      max_abs 0              1408/1408 PASS
+vfe              real_00001356                      max_abs 1.43051e-06    4832/4832 PASS
+vfe              real_00001356                      neon-ref max_abs 0              4832/4832 PASS
+attention        real_00001356                      max_abs 4.76837e-07    4832/4832 PASS
+attention        real_00001356                      neon-ref max_abs 2.98023e-07    4832/4832 PASS
+scatter          real_00001356                      max_abs 0              512000/512000 PASS
+decode_nms       real_00001356                      max_abs 1.90735e-06    66/66 PASS
+pillarize        real_00001354                      max_abs 0              1534/1534 PASS
+vfe              real_00001354                      max_abs 9.53674e-07    5216/5216 PASS
+vfe              real_00001354                      neon-ref max_abs 0              5216/5216 PASS
+attention        real_00001354                      max_abs 4.76837e-07    5216/5216 PASS
+attention        real_00001354                      neon-ref max_abs 3.57628e-07    5216/5216 PASS
+scatter          real_00001354                      max_abs 0              512000/512000 PASS
+decode_nms       real_00001354                      max_abs 9.53674e-07    61/61 PASS
+pillarize        real_00030387                      max_abs 0              1633/1633 PASS
+vfe              real_00030387                      max_abs 4.76837e-07    5504/5504 PASS
+vfe              real_00030387                      neon-ref max_abs 0              5504/5504 PASS
+attention        real_00030387                      max_abs 4.76837e-07    5504/5504 PASS
+attention        real_00030387                      neon-ref max_abs 2.38419e-07    5504/5504 PASS
+scatter          real_00030387                      max_abs 0              512000/512000 PASS
+decode_nms       real_00030387                      max_abs 7.15256e-07    21/21 PASS
+pillarize        real_00019987                      max_abs 0              1690/1690 PASS
+vfe              real_00019987                      max_abs 9.53674e-07    5856/5856 PASS
+vfe              real_00019987                      neon-ref max_abs 0              5856/5856 PASS
+attention        real_00019987                      max_abs 5.36442e-07    5856/5856 PASS
+attention        real_00019987                      neon-ref max_abs 5.36442e-07    5856/5856 PASS
+scatter          real_00019987                      max_abs 0              512000/512000 PASS
+decode_nms       real_00019987                      max_abs 1.90735e-06    201/201 PASS
+pillarize        real_00004178                      max_abs 0              2020/2020 PASS
+vfe              real_00004178                      max_abs 7.15256e-07    6368/6368 PASS
+vfe              real_00004178                      neon-ref max_abs 0              6368/6368 PASS
+attention        real_00004178                      max_abs 4.17233e-07    6368/6368 PASS
+attention        real_00004178                      neon-ref max_abs 2.98023e-07    6368/6368 PASS
+scatter          real_00004178                      max_abs 0              512000/512000 PASS
+decode_nms       real_00004178                      max_abs 1.90735e-06    41/41 PASS
+pillarize        real_00059589                      max_abs 0              2065/2065 PASS
+vfe              real_00059589                      max_abs 7.15256e-07    7104/7104 PASS
+vfe              real_00059589                      neon-ref max_abs 0              7104/7104 PASS
+attention        real_00059589                      max_abs 4.76837e-07    7104/7104 PASS
+attention        real_00059589                      neon-ref max_abs 2.98023e-07    7104/7104 PASS
+scatter          real_00059589                      max_abs 0              512000/512000 PASS
+decode_nms       real_00059589                      max_abs 5.36442e-07    6/6 PASS
+pillarize        real_00053201                      max_abs 0              2230/2230 PASS
+vfe              real_00053201                      max_abs 7.15256e-07    7520/7520 PASS
+vfe              real_00053201                      neon-ref max_abs 0              7520/7520 PASS
+attention        real_00053201                      max_abs 3.57628e-07    7520/7520 PASS
+attention        real_00053201                      neon-ref max_abs 2.98023e-07    7520/7520 PASS
+scatter          real_00053201                      max_abs 0              512000/512000 PASS
+decode_nms       real_00053201                      max_abs 4.76837e-07    11/11 PASS
+pillarize        real_00051046                      max_abs 0              2305/2305 PASS
+vfe              real_00051046                      max_abs 9.53674e-07    7808/7808 PASS
+vfe              real_00051046                      neon-ref max_abs 0              7808/7808 PASS
+attention        real_00051046                      max_abs 4.76837e-07    7808/7808 PASS
+attention        real_00051046                      neon-ref max_abs 2.38419e-07    7808/7808 PASS
+scatter          real_00051046                      max_abs 0              512000/512000 PASS
+decode_nms       real_00051046                      max_abs 0              11/11 PASS
+pillarize        real_00039549                      max_abs 0              2641/2641 PASS
+vfe              real_00039549                      max_abs 2.38419e-06    8256/8256 PASS
+vfe              real_00039549                      neon-ref max_abs 2.38419e-07    8256/8256 PASS
+attention        real_00039549                      max_abs 5.96046e-07    8256/8256 PASS
+attention        real_00039549                      neon-ref max_abs 4.76837e-07    8256/8256 PASS
+scatter          real_00039549                      max_abs 0              512000/512000 PASS
+decode_nms       real_00039549                      max_abs 1.90735e-06    151/151 PASS
+pillarize        real_00024955                      max_abs 0              3559/3559 PASS
+vfe              real_00024955                      max_abs 9.53674e-07    11072/11072 PASS
+vfe              real_00024955                      neon-ref max_abs 0              11072/11072 PASS
+attention        real_00024955                      max_abs 5.96046e-07    11072/11072 PASS
+attention        real_00024955                      neon-ref max_abs 4.32134e-07    11072/11072 PASS
+scatter          real_00024955                      max_abs 0              512000/512000 PASS
+decode_nms       real_00024955                      max_abs 1.90735e-06    121/121 PASS
+conv2d           real_deblock0_00024955             max_abs 4.76837e-07    256000/256000 PASS
+conv2d           real_deblock0_00024955             neon-ref max_abs 3.57628e-07    256000/256000 PASS
+convtranspose2d  real_deblock1_00024955             max_abs 5.96046e-07    256000/256000 PASS
+convtranspose2d  real_deblock1_00024955             neon-ref max_abs 2.38419e-07    256000/256000 PASS
+convtranspose2d  real_deblock2_00024955             max_abs 5.96046e-07    256000/256000 PASS
+convtranspose2d  real_deblock2_00024955             neon-ref max_abs 3.57628e-07    256000/256000 PASS
+concat           real_00024955                      max_abs 0              768000/768000 PASS
+add              real_00024955                      max_abs 0              256000/256000 PASS
+pillarize        real_00008696                      max_abs 0              3964/3964 PASS
+vfe              real_00008696                      max_abs 9.53674e-07    13088/13088 PASS
+vfe              real_00008696                      neon-ref max_abs 0              13088/13088 PASS
+attention        real_00008696                      max_abs 7.15256e-07    13088/13088 PASS
+attention        real_00008696                      neon-ref max_abs 4.17233e-07    13088/13088 PASS
+scatter          real_00008696                      max_abs 0              512000/512000 PASS
+decode_nms       real_00008696                      max_abs 5.96046e-07    16/16 PASS
+conv2d           real_deblock0_00008696             max_abs 5.96046e-07    256000/256000 PASS
+conv2d           real_deblock0_00008696             neon-ref max_abs 3.57628e-07    256000/256000 PASS
+convtranspose2d  real_deblock1_00008696             max_abs 7.15256e-07    256000/256000 PASS
+convtranspose2d  real_deblock1_00008696             neon-ref max_abs 2.38419e-07    256000/256000 PASS
+convtranspose2d  real_deblock2_00008696             max_abs 6.55651e-07    256000/256000 PASS
+convtranspose2d  real_deblock2_00008696             neon-ref max_abs 3.57628e-07    256000/256000 PASS
+concat           real_00008696                      max_abs 0              768000/768000 PASS
+add              real_00008696                      max_abs 0              256000/256000 PASS
+conv2d           real_blk0_l0_00008696              max_abs 4.76837e-06    256000/256000 PASS
+conv2d           real_blk0_l0_00008696              neon-ref max_abs 1.43051e-06    256000/256000 PASS
+conv2d           real_blk0_l1_00008696              max_abs 3.09944e-06    256000/256000 PASS
+conv2d           real_blk0_l1_00008696              neon-ref max_abs 9.53674e-07    256000/256000 PASS
+conv2d           real_blk0_l2_00008696              max_abs 2.14577e-06    256000/256000 PASS
+conv2d           real_blk0_l2_00008696              neon-ref max_abs 5.96046e-07    256000/256000 PASS
+conv2d           real_blk0_l3_00008696              max_abs 1.72853e-06    256000/256000 PASS
+conv2d           real_blk0_l3_00008696              neon-ref max_abs 4.76837e-07    256000/256000 PASS
+conv2d           real_blk1_l0_00008696              max_abs 1.90735e-06    64000/64000 PASS
+conv2d           real_blk1_l0_00008696              neon-ref max_abs 4.76837e-07    64000/64000 PASS
+conv2d           real_blk1_l1_00008696              max_abs 1.07288e-06    64000/64000 PASS
+conv2d           real_blk1_l1_00008696              neon-ref max_abs 2.38419e-07    64000/64000 PASS
+conv2d           real_blk1_l2_00008696              max_abs 1.3113e-06     64000/64000 PASS
+conv2d           real_blk1_l2_00008696              neon-ref max_abs 3.57628e-07    64000/64000 PASS
+conv2d           real_blk1_l3_00008696              max_abs 1.19209e-06    64000/64000 PASS
+conv2d           real_blk1_l3_00008696              neon-ref max_abs 3.57628e-07    64000/64000 PASS
+conv2d           real_blk1_l4_00008696              max_abs 1.07288e-06    64000/64000 PASS
+conv2d           real_blk1_l4_00008696              neon-ref max_abs 4.76837e-07    64000/64000 PASS
+conv2d           real_blk1_l5_00008696              max_abs 1.54972e-06    64000/64000 PASS
+conv2d           real_blk1_l5_00008696              neon-ref max_abs 4.76837e-07    64000/64000 PASS
+conv2d           real_blk2_l0_00008696              max_abs 1.3113e-06     16000/16000 PASS
+conv2d           real_blk2_l0_00008696              neon-ref max_abs 2.38419e-07    16000/16000 PASS
+conv2d           real_blk2_l1_00008696              max_abs 8.9407e-07     16000/16000 PASS
+conv2d           real_blk2_l1_00008696              neon-ref max_abs 4.17233e-07    16000/16000 PASS
+conv2d           real_blk2_l2_00008696              max_abs 5.96046e-07    16000/16000 PASS
+conv2d           real_blk2_l2_00008696              neon-ref max_abs 2.38419e-07    16000/16000 PASS
+conv2d           real_blk2_l3_00008696              max_abs 7.7486e-07     16000/16000 PASS
+conv2d           real_blk2_l3_00008696              neon-ref max_abs 1.78814e-07    16000/16000 PASS
+conv2d           real_blk2_l4_00008696              max_abs 6.55651e-07    16000/16000 PASS
+conv2d           real_blk2_l4_00008696              neon-ref max_abs 2.38419e-07    16000/16000 PASS
+conv2d           real_blk2_l5_00008696              max_abs 9.31323e-07    16000/16000 PASS
+conv2d           real_blk2_l5_00008696              neon-ref max_abs 2.38419e-07    16000/16000 PASS
+conv2d           real_head_shared_00008696          max_abs 1.34297e-06    256000/256000 PASS
+conv2d           real_head_shared_00008696          neon-ref max_abs 4.76837e-07    256000/256000 PASS
+conv2d           real_head_trunk_00008696           max_abs 1.66893e-06    256000/256000 PASS
+conv2d           real_head_trunk_00008696           neon-ref max_abs 4.76837e-07    256000/256000 PASS
+conv2d           real_head_hm_00008696              max_abs 9.53674e-07    4000/4000 PASS
+conv2d           real_head_hm_00008696              neon-ref max_abs 0              4000/4000 PASS
+conv2d           real_head_reg_00008696             max_abs 1.19209e-07    8000/8000 PASS
+conv2d           real_head_reg_00008696             neon-ref max_abs 0              8000/8000 PASS
+conv2d           real_head_vel_00008696             max_abs 9.53674e-07    8000/8000 PASS
+conv2d           real_head_vel_00008696             neon-ref max_abs 0              8000/8000 PASS
+conv2d           syn_00_k1s1_c8x16_h8w8             max_abs 0              1600/1600 PASS
+conv2d           syn_00_k1s1_c8x16_h8w8             neon-ref max_abs 9.53674e-07    1600/1600 PASS
+conv2d           syn_01_k1s1_c16x8_h16w16           max_abs 0              2592/2592 PASS
+conv2d           syn_01_k1s1_c16x8_h16w16           neon-ref max_abs 1.90735e-06    2592/2592 PASS
+conv2d           syn_02_k3s1_c8x8_h8w16             max_abs 5.72205e-06    1024/1024 PASS
+conv2d           syn_02_k3s1_c8x8_h8w16             neon-ref max_abs 3.8147e-06     1024/1024 PASS
+conv2d           syn_03_k3s1_c16x32_h16w40          max_abs 0              20480/20480 PASS
+conv2d           syn_03_k3s1_c16x32_h16w40          neon-ref max_abs 1.33514e-05    20480/20480 PASS
+conv2d           syn_04_k3s2_c32x16_h16w40          max_abs 0              2560/2560 PASS
+conv2d           syn_04_k3s2_c32x16_h16w40          neon-ref max_abs 1.52588e-05    2560/2560 PASS
+conv2d           syn_05_k3s2_c8x8_h8w8              max_abs 0              128/128 PASS
+conv2d           syn_05_k3s2_c8x8_h8w8              neon-ref max_abs 1.90735e-06    128/128 PASS
+conv2d           syn_06_k3s1_c32x8_h8w8             max_abs 2.67029e-05    512/512 PASS
+conv2d           syn_06_k3s1_c32x8_h8w8             neon-ref max_abs 7.62939e-06    512/512 PASS
+conv2d           syn_07_k1s1_c32x32_h40w40          max_abs 0              51200/51200 PASS
+conv2d           syn_07_k1s1_c32x32_h40w40          neon-ref max_abs 3.8147e-06     51200/51200 PASS
+conv2d           syn_08_k3s2_c16x16_h40w16          max_abs 0              2560/2560 PASS
+conv2d           syn_08_k3s2_c16x16_h40w16          neon-ref max_abs 7.62939e-06    2560/2560 PASS
+conv2d           syn_09_k3s1_c8x16_h40w16           max_abs 1.14441e-05    10240/10240 PASS
+conv2d           syn_09_k3s1_c8x16_h40w16           neon-ref max_abs 5.72205e-06    10240/10240 PASS
+conv2d           syn_10_k1s1_c8x32_h16w8            max_abs 0              4096/4096 PASS
+conv2d           syn_10_k1s1_c8x32_h16w8            neon-ref max_abs 1.90735e-06    4096/4096 PASS
+conv2d           syn_11_k3s2_c32x32_h40w40          max_abs 0              12800/12800 PASS
+conv2d           syn_11_k3s2_c32x32_h40w40          neon-ref max_abs 1.52588e-05    12800/12800 PASS
+conv2d           syn_12_k3s1_c16x16_h40w40          max_abs 0              25600/25600 PASS
+conv2d           syn_12_k3s1_c16x16_h40w40          neon-ref max_abs 9.53674e-06    25600/25600 PASS
+conv2d           syn_13_k3s2_c8x32_h16w16           max_abs 0              2048/2048 PASS
+conv2d           syn_13_k3s2_c8x32_h16w16           neon-ref max_abs 3.8147e-06     2048/2048 PASS
+convtranspose2d  syn_k2_c8x16_h8w16_00              max_abs 3.57628e-07    8192/8192 PASS
+convtranspose2d  syn_k2_c8x16_h8w16_00              neon-ref max_abs 1.78814e-07    8192/8192 PASS
+convtranspose2d  syn_k2_c16x8_h16w8_01              max_abs 5.96046e-07    4096/4096 PASS
+convtranspose2d  syn_k2_c16x8_h16w8_01              neon-ref max_abs 3.57628e-07    4096/4096 PASS
+convtranspose2d  syn_k2_c32x16_h40w8_02             max_abs 1.19209e-06    20480/20480 PASS
+convtranspose2d  syn_k2_c32x16_h40w8_02             neon-ref max_abs 7.15256e-07    20480/20480 PASS
+convtranspose2d  syn_k2_c16x32_h8w40_03             max_abs 0              40960/40960 PASS
+convtranspose2d  syn_k2_c16x32_h8w40_03             neon-ref max_abs 4.76837e-07    40960/40960 PASS
+convtranspose2d  syn_k2_c8x8_h16w40_04              max_abs 4.76837e-07    20480/20480 PASS
+convtranspose2d  syn_k2_c8x8_h16w40_04              neon-ref max_abs 2.38419e-07    20480/20480 PASS
+convtranspose2d  syn_k2_c32x16_h40w16_05            max_abs 1.19209e-06    40960/40960 PASS
+convtranspose2d  syn_k2_c32x16_h40w16_05            neon-ref max_abs 4.76837e-07    40960/40960 PASS
+convtranspose2d  syn_k2_c16x32_h24w24_06            max_abs 0              73728/73728 PASS
+convtranspose2d  syn_k2_c16x32_h24w24_06            neon-ref max_abs 3.57628e-07    73728/73728 PASS
+convtranspose2d  syn_k4_c8x16_h8w16_07              max_abs 0              32768/32768 PASS
+convtranspose2d  syn_k4_c8x16_h8w16_07              neon-ref max_abs 2.38419e-07    32768/32768 PASS
+convtranspose2d  syn_k4_c16x8_h16w8_08              max_abs 0              16384/16384 PASS
+convtranspose2d  syn_k4_c16x8_h16w8_08              neon-ref max_abs 3.57628e-07    16384/16384 PASS
+convtranspose2d  syn_k4_c32x16_h40w8_09             max_abs 0              81920/81920 PASS
+convtranspose2d  syn_k4_c32x16_h40w8_09             neon-ref max_abs 4.76837e-07    81920/81920 PASS
+convtranspose2d  syn_k4_c16x32_h8w40_10             max_abs 0              163840/163840 PASS
+convtranspose2d  syn_k4_c16x32_h8w40_10             neon-ref max_abs 4.76837e-07    163840/163840 PASS
+convtranspose2d  syn_k4_c8x8_h16w40_11              max_abs 0              81920/81920 PASS
+convtranspose2d  syn_k4_c8x8_h16w40_11              neon-ref max_abs 2.38419e-07    81920/81920 PASS
+convtranspose2d  syn_k4_c32x16_h40w16_12            max_abs 0              163840/163840 PASS
+convtranspose2d  syn_k4_c32x16_h40w16_12            neon-ref max_abs 7.15256e-07    163840/163840 PASS
+convtranspose2d  syn_k4_c16x32_h24w24_13            max_abs 0              294912/294912 PASS
+convtranspose2d  syn_k4_c16x32_h24w24_13            neon-ref max_abs 4.76837e-07    294912/294912 PASS
+concat           syn_00_c8_h8w8_n2                  max_abs 0              1024/1024 PASS
+concat           syn_01_c16_h16w8_n3                max_abs 0              6144/6144 PASS
+concat           syn_02_c32_h40w16_n2               max_abs 0              40960/40960 PASS
+concat           syn_03_c8_h16w40_n4                max_abs 0              20480/20480 PASS
+concat           syn_04_c16_h8w40_n2                max_abs 0              10240/10240 PASS
+concat           syn_05_c32_h8w8_n3                 max_abs 0              6144/6144 PASS
+concat           syn_06_c8_h40w8_n2                 max_abs 0              5120/5120 PASS
+concat           syn_07_c16_h40w40_n3               max_abs 0              76800/76800 PASS
+concat           syn_08_c32_h16w40_n2               max_abs 0              40960/40960 PASS
+concat           syn_09_c8_h8w16_n4                 max_abs 0              4096/4096 PASS
+concat           syn_10_c16_h16w16_n2               max_abs 0              8192/8192 PASS
+concat           syn_11_c32_h40w8_n3                max_abs 0              30720/30720 PASS
+concat           syn_12_c8_h40w16_n2                max_abs 0              10240/10240 PASS
+concat           syn_13_c16_h8w8_n4                 max_abs 0              4096/4096 PASS
+add              syn_00_c8_h8w8                     max_abs 0              512/512 PASS
+add              syn_01_c16_h16w8                   max_abs 0              2048/2048 PASS
+add              syn_02_c32_h40w16                  max_abs 0              20480/20480 PASS
+add              syn_03_c8_h16w40                   max_abs 0              5120/5120 PASS
+add              syn_04_c16_h8w40                   max_abs 0              5120/5120 PASS
+add              syn_05_c32_h8w8                    max_abs 0              2048/2048 PASS
+add              syn_06_c8_h40w8                    max_abs 0              2560/2560 PASS
+add              syn_07_c16_h40w40                  max_abs 0              25600/25600 PASS
+add              syn_08_c32_h16w40                  max_abs 0              20480/20480 PASS
+add              syn_09_c8_h8w16                    max_abs 0              1024/1024 PASS
+add              syn_10_c16_h16w16                  max_abs 0              4096/4096 PASS
+add              syn_11_c32_h40w8                   max_abs 0              10240/10240 PASS
+add              syn_12_c8_h40w16                   max_abs 0              5120/5120 PASS
+add              syn_13_c16_h8w8                    max_abs 0              1024/1024 PASS
+attention        syn_m1_d32                         max_abs 1.78814e-07    32/32 PASS
+attention        syn_m1_d32                         neon-ref max_abs 0              32/32 PASS
+attention        syn_m2_d32                         max_abs 2.38419e-07    64/64 PASS
+attention        syn_m2_d32                         neon-ref max_abs 7.45058e-08    64/64 PASS
+pillarize        syn_outside                        max_abs 0              19/19 PASS
+pillarize        syn_m1                             max_abs 0              10/10 PASS
+pillarize        syn_boundary                       max_abs 0              43/43 PASS
+pillarize        syn_dense16                        max_abs 0              145/145 PASS
+pillarize        syn_extreme                        max_abs 0              19/19 PASS
+vfe              syn_n1                             max_abs 7.62939e-06    96/96 PASS
+vfe              syn_n1                             neon-ref max_abs 1.90735e-06    96/96 PASS
+vfe              syn_zero                           max_abs 3.8147e-06     64/64 PASS
+vfe              syn_zero                           neon-ref max_abs 1.19209e-07    64/64 PASS
+vfe              syn_extreme                        max_abs 0              32/32 PASS
+vfe              syn_extreme                        neon-ref max_abs 1.52588e-05    32/32 PASS
+scatter          syn_grid                           max_abs 0              1024/1024 PASS
+decode_nms       syn_none                           max_abs 0              1/1 PASS
+decode_nms       syn_peaks                          max_abs 0              16/16 PASS
+decode_nms       syn_rand                           max_abs 1.90735e-06    201/201 PASS
+sparse_build     real_s1_00061388                   max_abs 0              503/503 PASS
+sparse_build     real_s2_00061388                   max_abs 0              154/154 PASS
+sparse_build     real_subm_00061388                 max_abs 0              95/95 PASS
+sparse_build     real_s1_00013714                   max_abs 0              1327/1327 PASS
+sparse_build     real_s2_00013714                   max_abs 0              391/391 PASS
+sparse_build     real_subm_00013714                 max_abs 0              247/247 PASS
+sparse_build     real_s1_00047017                   max_abs 0              2324/2324 PASS
+sparse_build     real_s2_00047017                   max_abs 0              585/585 PASS
+sparse_build     real_subm_00047017                 max_abs 0              403/403 PASS
+sparse_build     real_s1_00038245                   max_abs 0              2874/2874 PASS
+sparse_build     real_s2_00038245                   max_abs 0              708/708 PASS
+sparse_build     real_subm_00038245                 max_abs 0              510/510 PASS
+sparse_build     real_s1_00009244                   max_abs 0              2958/2958 PASS
+sparse_build     real_s2_00009244                   max_abs 0              733/733 PASS
+sparse_build     real_subm_00009244                 max_abs 0              550/550 PASS
+sparse_build     real_s1_00001356                   max_abs 0              3519/3519 PASS
+sparse_build     real_s2_00001356                   max_abs 0              854/854 PASS
+sparse_build     real_subm_00001356                 max_abs 0              547/547 PASS
+sparse_build     real_s1_00001354                   max_abs 0              3752/3752 PASS
+sparse_build     real_s2_00001354                   max_abs 0              949/949 PASS
+sparse_build     real_subm_00001354                 max_abs 0              595/595 PASS
+sparse_build     real_s1_00030387                   max_abs 0              3876/3876 PASS
+sparse_build     real_s2_00030387                   max_abs 0              988/988 PASS
+sparse_build     real_subm_00030387                 max_abs 0              660/660 PASS
+sparse_build     syn_m0_s1                          max_abs 0              20/20 PASS
+sparse_build     syn_m0_s2                          max_abs 0              20/20 PASS
+sparse_build     syn_m0_subm                        max_abs 0              20/20 PASS
+sparse_build     syn_m1_s1                          max_abs 0              47/47 PASS
+sparse_build     syn_m1_s2                          max_abs 0              26/26 PASS
+sparse_build     syn_m1_subm                        max_abs 0              23/23 PASS
+sparse_build     syn_m8_s1                          max_abs 0              236/236 PASS
+sparse_build     syn_m8_s2                          max_abs 0              65/65 PASS
+sparse_build     syn_m8_subm                        max_abs 0              44/44 PASS
+sparse_build     syn_m64_s1                         max_abs 0              1733/1733 PASS
+sparse_build     syn_m64_s2                         max_abs 0              431/431 PASS
+sparse_build     syn_m64_subm                       max_abs 0              212/212 PASS
+sparse_build     syn_m512_s1                        max_abs 0              12568/12568 PASS
+sparse_build     syn_m512_s2                        max_abs 0              3063/3063 PASS
+sparse_build     syn_m512_subm                      max_abs 0              1688/1688 PASS
+sparse_build     syn_m1024_s1                       max_abs 0              23474/23474 PASS
+sparse_build     syn_m1024_s2                       max_abs 0              6034/6034 PASS
+sparse_build     syn_m1024_subm                     max_abs 0              3596/3596 PASS
+sparse_build     syn_dense2048_s1                   max_abs 0              40886/40886 PASS
+sparse_build     syn_dense2048_s2                   max_abs 0              10193/10193 PASS
+sparse_build     syn_dense2048_subm                 max_abs 0              8208/8208 PASS
+sparse_build     syn_dense_full_s1                  max_abs 0              174344/174344 PASS
+sparse_build     syn_dense_full_s2                  max_abs 0              43601/43601 PASS
+sparse_build     syn_dense_full_subm                max_abs 0              174344/174344 PASS
+sparse_subm      real_00061388                      max_abs 4.76837e-07    1387/1387 PASS
+sparse_strided   real_00061388                      max_abs 7.15256e-07    2707/2707 PASS
+sparse_subm      real_raw_00061388                  max_abs 2.98023e-07    1387/1387 PASS
+sparse_subm      real_00013714                      max_abs 9.53674e-07    3895/3895 PASS
+sparse_strided   real_00013714                      max_abs 9.53674e-07    7327/7327 PASS
+sparse_subm      real_raw_00013714                  max_abs 4.76837e-07    3895/3895 PASS
+sparse_subm      real_00047017                      max_abs 1.90735e-06    6799/6799 PASS
+sparse_strided   real_00047017                      max_abs 9.53674e-07    11221/11221 PASS
+sparse_subm      real_raw_00047017                  max_abs 4.76837e-07    6799/6799 PASS
+sparse_subm      real_00038245                      max_abs 9.53674e-07    8449/8449 PASS
+sparse_strided   real_00038245                      max_abs 9.53674e-07    13597/13597 PASS
+sparse_subm      real_raw_00038245                  max_abs 4.76837e-07    8449/8449 PASS
+sparse_subm      real_00009244                      max_abs 9.53674e-07    8977/8977 PASS
+sparse_strided   real_00009244                      max_abs 9.53674e-07    14059/14059 PASS
+sparse_subm      real_raw_00009244                  max_abs 4.76837e-07    8977/8977 PASS
+sparse_subm      real_00001356                      max_abs 1.43051e-06    9967/9967 PASS
+sparse_strided   real_00001356                      max_abs 9.53674e-07    16897/16897 PASS
+sparse_subm      real_raw_00001356                  max_abs 3.57628e-07    9967/9967 PASS
+sparse_subm      real_00001354                      max_abs 9.53674e-07    10759/10759 PASS
+sparse_strided   real_00001354                      max_abs 1.90735e-06    18745/18745 PASS
+sparse_subm      real_raw_00001354                  max_abs 4.76837e-07    10759/10759 PASS
+sparse_subm      real_00030387                      max_abs 1.19209e-06    11353/11353 PASS
+sparse_strided   real_00030387                      max_abs 9.53674e-07    19141/19141 PASS
+sparse_subm      real_raw_00030387                  max_abs 4.76837e-07    11353/11353 PASS
+sparse_subm      syn_m1                             max_abs 1.43051e-06    67/67 PASS
+sparse_strided   syn_m1                             max_abs 9.53674e-07    265/265 PASS
+sparse_subm      syn_m8                             max_abs 5.72205e-06    529/529 PASS
+sparse_strided   syn_m8                             max_abs 1.90735e-06    991/991 PASS
+sparse_subm      syn_m64                            max_abs 1.90735e-06    4225/4225 PASS
+sparse_strided   syn_m64                            max_abs 2.86102e-06    9439/9439 PASS
+sparse_subm      syn_m512                           max_abs 3.8147e-06     33793/33793 PASS
+sparse_strided   syn_m512                           max_abs 3.8147e-06     66463/66463 PASS
+sparse_subm      syn_m1024                          max_abs 3.8147e-06     67585/67585 PASS
+sparse_strided   syn_m1024                          max_abs 5.72205e-06    115501/115501 PASS
+sparse_subm      syn_dense2048                      max_abs 5.72205e-06    135169/135169 PASS
+sparse_strided   syn_dense2048                      max_abs 5.72205e-06    187837/187837 PASS
+sparse_chain     real_00039549_blk0_l0              max_abs 1.43051e-06    23761/23761 PASS
+sparse_chain     real_00039549_blk0_l1              max_abs 9.53674e-07    23761/23761 PASS
+sparse_chain     real_00039549_blk0_l2              max_abs 4.76837e-07    23761/23761 PASS
+sparse_chain     real_00039549_blk0_l3              max_abs 4.76837e-07    23761/23761 PASS
+sparse_chain     real_00039549_blk1_l0              max_abs 2.38419e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l1              max_abs 2.38419e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l2              max_abs 2.98023e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l3              max_abs 2.98023e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l4              max_abs 2.38419e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l5              max_abs 1.78814e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk2_l0              max_abs 1.78814e-07    12475/12475 PASS
+sparse_chain     real_00039549_blk2_l1              max_abs 1.78814e-07    12475/12475 PASS
+sparse_chain     real_00039549_blk2_l2              max_abs 8.9407e-08     12475/12475 PASS
+sparse_chain     real_00039549_blk2_l3              max_abs 8.9407e-08     12475/12475 PASS
+sparse_chain     real_00039549_blk2_l4              max_abs 1.19209e-07    12475/12475 PASS
+sparse_chain     real_00039549_blk2_l5              max_abs 1.19209e-07    12475/12475 PASS
+sparse_chain     real_00024955_blk0_l0              max_abs 1.43051e-06    31153/31153 PASS
+sparse_chain     real_00024955_blk0_l1              max_abs 1.3113e-06     31153/31153 PASS
+sparse_chain     real_00024955_blk0_l2              max_abs 4.76837e-07    31153/31153 PASS
+sparse_chain     real_00024955_blk0_l3              max_abs 3.57628e-07    31153/31153 PASS
+sparse_chain     real_00024955_blk1_l0              max_abs 2.38419e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l1              max_abs 2.38419e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l2              max_abs 1.78814e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l3              max_abs 3.57628e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l4              max_abs 1.19209e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l5              max_abs 2.38419e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk2_l0              max_abs 1.19209e-07    12145/12145 PASS
+sparse_chain     real_00024955_blk2_l1              max_abs 1.93715e-07    12145/12145 PASS
+sparse_chain     real_00024955_blk2_l2              max_abs 1.49012e-07    12145/12145 PASS
+sparse_chain     real_00024955_blk2_l3              max_abs 1.19209e-07    12145/12145 PASS
+sparse_chain     real_00024955_blk2_l4              max_abs 1.3411e-07     12145/12145 PASS
+sparse_chain     real_00024955_blk2_l5              max_abs 1.19209e-07    12145/12145 PASS
+sparse_to_dense  syn_grid                           max_abs 0              1024/1024 PASS
+sparse_to_dense  real_00061388                      max_abs 0              672/672 PASS
+sparse_to_dense  real_00013714                      max_abs 0              1888/1888 PASS
+sparse_from_dense syn_grid                           max_abs 0              40/40 PASS
+# 汇总: 用例 301, PASS 301, FAIL 0, SKIP 0
+# neon vs ref (atol 1e-5 + rtol 1e-5): 用例 92, PASS 92, FAIL 0

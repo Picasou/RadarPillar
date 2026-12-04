@@ -1,0 +1,19 @@
+op sparse_build
+case syn_m1_s1
+dtype f32
+shape_in 1 2 1 1
+shape_out 1 2 9 1
+tol_abs 1e-05
+tol_rel 0.0001
+k 3
+stride 1
+pad 1
+subm 0
+grid 80 200
+grid_out 80 200
+coord_cols x y
+order sorted_yw
+pair_layout kv_major_sorted
+n_in 1
+n_out 9
+synth 1

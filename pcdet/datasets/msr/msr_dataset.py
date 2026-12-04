@@ -506,8 +506,9 @@ class MsrDataset(DatasetTemplate):
         return data_dict
 
 
-def create_msr_infos(dataset_cfg, class_names, data_path, save_path, workers=4, test_has_label=True):
-    """生成 MSR info pkls + gt_database(仿 create_vod_infos,精简无 calib/FOV)。
+def create_msr_infos(dataset_cfg, class_names, data_path, save_path, workers=4, test_has_label=True,
+                     build_gt_database=True):
+    """生成 MSR info pkls + 可选 gt_database(仿 create_vod_infos,精简无 calib/FOV)。
 
     流程:
       train_split='training', val_split='val'
@@ -515,10 +516,11 @@ def create_msr_infos(dataset_cfg, class_names, data_path, save_path, workers=4, 
       set_split(val)   → 同上 → msr_infos_val.pkl
       合并 → msr_infos_trainval.pkl
       set_split('testing') → get_infos(has_label=test_has_label) → msr_infos_testing.pkl
-      最后 set_split(train) + create_groundtruth_database(msr_dbinfos_training.pkl + gt_database/)
+      build_gt_database=True 时 set_split(train) + create_groundtruth_database(msr_dbinfos_training.pkl + gt_database/)
 
     test_has_label: testing infos 是否挂 GT annos。MSRv2 testing 有标注, 缺 annos 会使
     MsrDataset.evaluation 静默返回空 AP(2026-09-11 踩坑); 真盲测集显式传 False。
+    build_gt_database: gt_sampling 已禁用的配置可传 False 跳过 dbinfos/gt_database(仅生成 pkl)。
 
     MSR 无 training/testing 二级目录,split 名直接对应 IMAGESETS/{split}.txt。
     """
@@ -555,9 +557,12 @@ def create_msr_infos(dataset_cfg, class_names, data_path, save_path, workers=4, 
         pickle.dump(msr_infos_test, f)
     print('MSR info test file is saved to %s' % test_filename)
 
-    print('---------------Start create groundtruth database for data augmentation---------------')
-    dataset.set_split(train_split)
-    dataset.create_groundtruth_database(info_path=train_filename, used_classes=class_names, split=train_split)
+    if build_gt_database:
+        print('---------------Start create groundtruth database for data augmentation---------------')
+        dataset.set_split(train_split)
+        dataset.create_groundtruth_database(info_path=train_filename, used_classes=class_names, split=train_split)
+    else:
+        print('---------------Skip groundtruth database (build_gt_database=False)---------------')
 
     print('---------------Data preparation Done---------------')
 

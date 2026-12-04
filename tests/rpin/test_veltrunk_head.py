@@ -219,3 +219,225 @@ def test_circle_nms_suppression_semantics():
                          [2.5, 0.0, 0.7]])     # 距 2.5 m → 6.25 m² > 1.3 保留
     keep = _circle_nms(dets, min_radius=1.3)
     assert set(keep.tolist()) == {0, 2}
+
+
+# ---------------------------------------------------------------------------
+# velocity_ellipse NMS: 高分候选速度方向定长轴, 半轴 L/2 W/2,
+# 归一化马氏平方 <= THRESH 抑制; 低速/非有限速度回退圆形(FALLBACK_RADIUS)
+# ---------------------------------------------------------------------------
+def _ve_dets(rows):
+    """rows → (N,5) float32 [x, y, score, vx, vy]。"""
+    return torch.tensor(rows, dtype=torch.float32)
+
+
+def _ve_nms(rows, **kw):
+    from pcdet.models.model_utils.centernet_utils import _velocity_ellipse_nms
+    kw.setdefault('post_max_size', 83)
+    return _velocity_ellipse_nms(_ve_dets(rows), **kw)
+
+
+def test_velocity_ellipse_axis_aligned_suppression():
+    """胜者速度沿 +x: 长半轴 2.5 / 短半轴 1.0 各方向分别判定抑制与保留。"""
+    keep = _ve_nms([
+        [0.0, 0.0, 0.90, 2.0, 0.0],
+        [2.4, 0.0, 0.80, 2.0, 0.0],    # u=2.4 → (2.4/2.5)²=0.92 ≤ 1 抑制
+        [2.6, 0.0, 0.70, 2.0, 0.0],    # u=2.6 → 1.08 > 1 保留
+        [0.0, 1.1, 0.60, 2.0, 0.0],    # v=1.1 → 1.21 > 1 保留
+        [0.0, 0.9, 0.50, 2.0, 0.0],    # v=0.9 → 0.81 ≤ 1 抑制
+    ])
+    assert set(keep.tolist()) == {0, 2, 3}
+
+
+def test_velocity_ellipse_rotation_along_velocity_y():
+    """胜者速度沿 +y: 长轴跟随旋转到 y 向, 原短轴落到 x 向。"""
+    keep = _ve_nms([
+        [0.0, 0.0, 0.90, 0.0, 2.0],
+        [0.0, 2.4, 0.80, 0.0, 2.0],    # 沿速度方向 2.4 → 抑制
+        [1.1, 0.0, 0.70, 0.0, 2.0],    # 垂直速度方向 1.1 → 保留
+    ])
+    assert set(keep.tolist()) == {0, 2}
+
+
+def test_velocity_ellipse_rotation_diagonal_orthogonal():
+    """45° 速度方向: 沿对角线远处抑制, 沿正交对角线近处保留。"""
+    s = 2.4 / 2 ** 0.5   # 沿 (1,1)/√2 方向 2.4 m
+    t11 = 1.1 / 2 ** 0.5  # 沿 (1,-1)/√2 正交方向 1.1 m
+    keep = _ve_nms([
+        [0.0, 0.0, 0.90, 1.0, 1.0],
+        [s, s, 0.80, 1.0, 1.0],        # 长轴方向 2.4 → 抑制
+        [t11, -t11, 0.70, 1.0, 1.0],   # 正交方向 1.1 → 保留
+    ])
+    assert set(keep.tolist()) == {0, 2}
+
+
+def test_velocity_ellipse_low_speed_fallback_circle():
+    """胜者 speed 0.3 < MIN_SPEED 0.5: 回退 r=1.0 圆形而非长轴椭圆。"""
+    keep = _ve_nms([
+        [0.0, 0.0, 0.90, 0.3, 0.0],
+        [0.9, 0.0, 0.80, 1.0, 0.0],    # 距 0.9 → 0.81 ≤ 1.0² 抑制
+        [2.0, 0.0, 0.70, 1.0, 0.0],    # 椭圆本会抑制(2.0<2.5), 回退圆 2.0>1.0 → 保留
+        [0.0, 6.0, 0.60, 1.0, 0.0],    # 远处独立保留(不落入任何胜者抑制域)
+    ])
+    assert set(keep.tolist()) == {0, 2, 3}
+
+
+def test_velocity_ellipse_nonfinite_velocity_fallback():
+    """NaN / Inf 速度: 均回退圆形, 长轴不生效。"""
+    for bad_v in (float('nan'), float('inf')):
+        keep = _ve_nms([
+            [0.0, 0.0, 0.90, bad_v, 0.0],
+            [0.9, 0.0, 0.80, 1.0, 0.0],    # 距 0.9 → 抑制
+            [2.0, 0.0, 0.70, 1.0, 0.0],    # 椭圆本会抑制, 回退后保留
+        ])
+        assert set(keep.tolist()) == {0, 2}, f'bad_v={bad_v}'
+
+
+def test_velocity_ellipse_boundary_inclusive():
+    """边界含等号: 椭圆 d²=thresh 与回退圆 dist²=r² 恰好相等均抑制。"""
+    keep_ell = _ve_nms([
+        [0.0, 0.0, 0.90, 2.0, 0.0],
+        [2.5, 0.0, 0.80, 2.0, 0.0],    # u=2.5 → d²=1.0 == thresh → 抑制
+    ])
+    assert keep_ell.tolist() == [0]
+
+    keep_circ = _ve_nms([
+        [0.0, 0.0, 0.90, 0.3, 0.0],
+        [1.0, 0.0, 0.80, 1.0, 0.0],    # dist²=1.0 == 1.0² → 抑制
+    ])
+    assert keep_circ.tolist() == [0]
+
+
+def test_velocity_ellipse_empty_input():
+    """空输入: 返回空 keep 张量。"""
+    from pcdet.models.model_utils.centernet_utils import _velocity_ellipse_nms
+    keep = _velocity_ellipse_nms(torch.zeros(0, 5))
+    assert keep.numel() == 0
+
+
+def test_velocity_ellipse_order_and_post_max_size():
+    """远距互不抑制: keep 按分数降序, post_max_size 截断。"""
+    rows = [[i * 10.0, 0.0, 0.9 - 0.1 * i, 2.0, 0.0] for i in range(4)]
+    keep_all = _ve_nms(rows, post_max_size=83)
+    assert keep_all.tolist() == [0, 1, 2, 3]
+    keep_cap = _ve_nms(rows, post_max_size=2)
+    assert keep_cap.tolist() == [0, 1]
+
+
+def test_velocity_ellipse_invalid_position_filtered_and_index_mapped():
+    """非法位置(非有限 x/y)直接筛掉: 不保留也不当方向决定者, keep 映射回原索引。"""
+    keep = _ve_nms([
+        [0.0, 0.0, 0.90, 2.0, 0.0],         # idx0 胜者
+        [float('nan'), 5.0, 0.95, 2.0, 0.0],  # idx1 分数最高但位置非法 → 筛掉
+        [0.5, 0.0, 0.80, 2.0, 0.0],         # idx2 被 idx0 椭圆抑制
+        [10.0, 10.0, 0.70, 2.0, 0.0],       # idx3 保留
+    ])
+    assert set(keep.tolist()) == {0, 3}
+
+
+def test_velocity_ellipse_param_validation():
+    """非法参数明确 ValueError。"""
+    with pytest.raises(ValueError, match='NMS_ELLIPSE_LENGTH'):
+        _ve_nms([[0.0, 0.0, 0.9, 2.0, 0.0]], ellipse_length=0.0)
+    with pytest.raises(ValueError, match='NMS_ELLIPSE_WIDTH'):
+        _ve_nms([[0.0, 0.0, 0.9, 2.0, 0.0]], ellipse_width=-1.0)
+    with pytest.raises(ValueError, match='NMS_ELLIPSE_THRESH'):
+        _ve_nms([[0.0, 0.0, 0.9, 2.0, 0.0]], thresh=0.0)
+    with pytest.raises(ValueError, match='NMS_ELLIPSE_MIN_SPEED'):
+        _ve_nms([[0.0, 0.0, 0.9, 2.0, 0.0]], min_speed=-0.1)
+    with pytest.raises(ValueError, match='NMS_ELLIPSE_FALLBACK_RADIUS'):
+        _ve_nms([[0.0, 0.0, 0.9, 2.0, 0.0]], fallback_radius=0.0)
+
+
+def test_head_predict_velocity_ellipse_contract():
+    """NMS_TYPE=velocity_ellipse: eval 输出契约不变(仅 XYVXVY+score, 4 列)。"""
+    head = _vel_head(NMS_CONFIG=EasyDict(
+        NMS_TYPE='velocity_ellipse', NMS_THRESH=1.3,
+        NMS_ELLIPSE_LENGTH=5.0, NMS_ELLIPSE_WIDTH=2.0, NMS_ELLIPSE_THRESH=1.0,
+        NMS_ELLIPSE_MIN_SPEED=0.5, NMS_ELLIPSE_FALLBACK_RADIUS=1.0,
+        NMS_PRE_MAXSIZE=4096, NMS_POST_MAXSIZE=500))
+    head.eval()
+    spatial = torch.randn(1, 8, 40, 100)
+    with torch.no_grad():
+        pred = head({'spatial_features_2d': spatial})['pred_dicts'][0]
+    assert set(pred) == {'pred_xyvxvy', 'pred_scores'}
+    assert pred['pred_xyvxvy'].shape[1] == 4
+    assert pred['pred_scores'].shape[0] == pred['pred_xyvxvy'].shape[0]
+
+
+def test_head_velocity_ellipse_dispatches_new_nms(monkeypatch):
+    """NMS_TYPE=velocity_ellipse 时 post_processing 分派新核: dets 5 列+参数透传。"""
+    from pcdet.models.model_utils import centernet_utils
+    head = _vel_head(SCORE_THRESHOLD=0.1, NMS_CONFIG=EasyDict(
+        NMS_TYPE='velocity_ellipse', NMS_THRESH=1.3,
+        NMS_ELLIPSE_LENGTH=5.0, NMS_ELLIPSE_WIDTH=2.0, NMS_ELLIPSE_THRESH=1.0,
+        NMS_ELLIPSE_MIN_SPEED=0.5, NMS_ELLIPSE_FALLBACK_RADIUS=1.0,
+        NMS_PRE_MAXSIZE=4096, NMS_POST_MAXSIZE=500))
+    head.eval()
+    seen = {}
+
+    def _spy(dets, **kw):
+        seen['ncols'] = tuple(dets.shape)[1]
+        seen['kw'] = kw
+        return torch.arange(dets.shape[0])
+
+    monkeypatch.setattr(centernet_utils, '_velocity_ellipse_nms', _spy)
+    spatial = torch.ones(1, 8, 40, 100)   # 常数输入 → sigmoid 全 cell 超阈值, NMS 必被调用
+    with torch.no_grad():
+        head({'spatial_features_2d': spatial})
+    assert seen.get('ncols') == 5                       # [x, y, score, vx, vy]
+    assert seen['kw']['ellipse_length'] == 5.0
+    assert seen['kw']['ellipse_width'] == 2.0
+    assert seen['kw']['thresh'] == 1.0
+    assert seen['kw']['min_speed'] == 0.5
+    assert seen['kw']['fallback_radius'] == 1.0
+    assert seen['kw']['post_max_size'] == 500
+
+
+def test_head_circle_type_keeps_old_path(monkeypatch):
+    """NMS_TYPE 缺省/circle: 仍走 _circle_nms, 不触碰新核。"""
+    from pcdet.models.model_utils import centernet_utils
+    head = _vel_head(SCORE_THRESHOLD=0.1)
+    head.eval()
+    seen = {}
+    orig_circle = centernet_utils._circle_nms
+
+    def _spy_circle(boxes, min_radius, **kw):
+        seen['circle'] = boxes.shape[1]
+        return orig_circle(boxes, min_radius, **kw)
+
+    def _fail_ve(*a, **kw):
+        raise AssertionError('circle 路径不应调用 velocity_ellipse 核')
+
+    monkeypatch.setattr(centernet_utils, '_circle_nms', _spy_circle)
+    monkeypatch.setattr(centernet_utils, '_velocity_ellipse_nms', _fail_ve)
+    spatial = torch.ones(1, 8, 40, 100)
+    with torch.no_grad():
+        head({'spatial_features_2d': spatial})
+    assert seen.get('circle') == 3
+
+
+def test_velocity_ellipse_zero_speed_with_zero_threshold():
+    """
+    零速边界: min_speed=0 时仍回退圆形, 不发生除零
+    """
+    assert _ve_nms([[0., 0., .9, 0., 0.], [2., 0., .8, 1., 0.]], min_speed=0.).tolist() == [0, 1]
+
+
+def test_velocity_ellipse_nonfinite_scores_filtered():
+    """
+    异常分数过滤: 非有限分数不参与排序与抑制
+    """
+    assert _ve_nms([[0., 0., float('nan'), 1., 0.], [0., 0., .8, 1., 0.],
+                    [5., 0., float('inf'), 1., 0.]]).tolist() == [1]
+
+
+def test_velocity_ellipse_threshold_one_point_five():
+    """
+    门限1.5: 长短轴边界内抑制, 边界外保留
+    """
+    for x, y in [(3.0, 0.0), (0.0, 1.2)]:
+        rows = [[0., 0., .9, 2., 0.], [x, y, .8, 2., 0.]]
+        assert _ve_nms(rows, thresh=1.0).tolist() == [0, 1]
+        assert _ve_nms(rows, thresh=1.5).tolist() == [0]
+    for x, y in [(3.1, 0.0), (0.0, 1.25)]:
+        assert _ve_nms([[0., 0., .9, 2., 0.], [x, y, .8, 2., 0.]], thresh=1.5).tolist() == [0, 1]

@@ -1,0 +1,11 @@
+op scatter
+case real_00030387
+dtype f32
+shape_in 1 32 172 1
+shape_out 1 32 80 200
+tol_abs 1e-05
+tol_rel 0.0001
+grid 80 200
+frame 00030387
+split testing
+n_pillars 172

@@ -14,7 +14,9 @@ set -eo pipefail
 TASK="${1:?task name required}"
 BRIEF_OUT="${2:-/tmp/${TASK}.brief.out}"
 LOG_PATTERN="${3:-*.log}"
-EPOCH_PATTERN="${4:-epochs?:[[:space:]]*\\d+%\\|.*?([0-9]+)/([0-9]+)[[:space:]]*\\[}"
+# 注意: 该 pattern 交给 Python re 用, 必须用 \s 而非 POSIX [[:space:]]
+# (POSIX 字符类在 Python re 下不匹配 → ep 永远 N/A)
+EPOCH_PATTERN="${4:-epochs?:\\s*\\d+%\\|.*?([0-9]+)/([0-9]+)\\s*\\[}"
 
 cd "$(cd "$(dirname "$0")/../../../.." && pwd)"
 
@@ -41,26 +43,33 @@ NOW=$(date '+%Y-%m-%d %H:%M CST')
 
     # === H3: GPU 显存告警 ===
     if command -v nvidia-smi >/dev/null 2>&1; then
-        USED=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader 2>/dev/null | head -1 | awk '{print $1}')
+        USED=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader 2>/dev/null | head -1 | awk '{print $1}' || true)
         if [ -n "$USED" ] && [ "${USED%.*}" -gt 7000 ]; then
             echo "[$NOW] brief: ⚠️  GPU 显存 ${USED}MiB >7G, OOM 风险"
         fi
     fi
 } >> "$BRIEF_OUT"
 
-# === 找最新 log (兜底: 扫 cwd 下所有 *.log) ===
+# === 找最新 log (按 mtime 排序取最新; 勿用 head 截断 find, 否则选中旧日志误报卡死) ===
 LATEST_LOG=""
 LATEST_MTIME=0
 while IFS= read -r log; do
     mt=$(stat -c %Y "$log" 2>/dev/null || echo 0)
     [ "$mt" -gt "$LATEST_MTIME" ] && { LATEST_MTIME=$mt; LATEST_LOG="$log"; }
-done < <(find . -name "$LOG_PATTERN" -type f 2>/dev/null -not -path "./.git/*" | head -500)
+done < <(find . -name "$LOG_PATTERN" -type f 2>/dev/null -not -path "./.git/*" -printf '%T@ %p\n' \
+         | sort -rn | cut -d' ' -f2-)
 
 [ -n "$LATEST_LOG" ] || { echo "[$NOW] brief: 无活跃 log" >> "$BRIEF_OUT"; exit 0; }
 
 # 30min 无进展告警
 CKPT_AGE=$(( $(date +%s) - LATEST_MTIME ))
 [ "$CKPT_AGE" -gt 1800 ] && echo "[$NOW] brief: 已 $((CKPT_AGE/60))min 无进展, 可能卡死" >> "$BRIEF_OUT"
+
+# 当前模型 tag (从 train 日志的 cfg_file 行推 YAML stem; 勿用 set -e 敏感的链式判定)
+CUR_TAG=$(grep -aoE "cfg_file +[^ ]+\.yaml" "$LATEST_LOG" 2>/dev/null | tail -1 | sed -E 's|.*/||; s|\.yaml$||' || true)
+if [ -n "$CUR_TAG" ]; then
+    echo "[$NOW] brief: 当前模型=$CUR_TAG" >> "$BRIEF_OUT"
+fi
 
 echo "[brief] log=$LATEST_LOG" >> "$BRIEF_OUT"
 LOG="$LATEST_LOG" EPOCH_PATTERN="$EPOCH_PATTERN" python3 <<'PY' >> "$BRIEF_OUT"

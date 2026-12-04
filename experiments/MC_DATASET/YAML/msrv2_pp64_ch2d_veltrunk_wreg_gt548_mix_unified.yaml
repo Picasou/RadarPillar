@@ -1,0 +1,134 @@
+# gt548 新数据集任务: /mnt/d/DataSet/548/DataSet/new dataset/gt548_mix; tag=msrv2_pp64_ch2d_veltrunk_wreg_gt548_mix_unified
+# MSRv2 行21: 动态目标加权检测 组1(方案1) — base + L1 逐目标速度加权 — 4-cat vel trunk head（x/y/vx/vy, 无尺寸/朝向）
+# 骨架与 msrv2_pp64_ch2d_trunk.yaml 完全一致, 仅换 head:
+#   - 4-cat 监督 [Δx, Δy, vx, vy]; COMMON_HEADS 只 reg+vel (TrunkSepHead finals 跟随)
+#   - circle NMS (中心距平方抑制); pred box l/w 恒 2×2 模板, h/rot=0
+#   - 本文件 = base: 无速度加权 (SPEED_* 键缺省, 旧 RegLoss/FastFocalLoss)
+#   - 变体: _wreg=方案1(L1 加权) / _wreg_hm=方案1+2(叠加 focal pos 加权)
+# USE_GT_VELOCITY → gt_boxes 10 列 (vel 索引 7:9); classless 保留全部原始 label
+
+# ============================================================================================================================
+CLASS_NAMES: ['Object']
+
+# ============================================================================================================================
+DATA_CONFIG:
+  _BASE_CONFIG_: tools/cfgs/dataset/msrv2_gt548_mix_unified/msrv2_dataset.yaml
+  USE_GT_VELOCITY: true
+  CLASS_AGNOSTIC: true
+  POINT_CLOUD_RANGE: [0, -20, -10, 200, 20, 10]
+  DATA_PROCESSOR:
+  - NAME: mask_points_and_boxes_outside_range
+    REMOVE_OUTSIDE_BOXES: true
+  - NAME: shuffle_points
+    SHUFFLE_ENABLED:
+      train: true
+      test: false
+  - NAME: transform_points_to_voxels
+    VOXEL_SIZE: [1.0, 0.5, 20.0]
+    MAX_POINTS_PER_VOXEL: 16
+    MAX_NUMBER_OF_VOXELS:
+      train: 2048
+      test: 3096
+  DATA_AUGMENTOR:
+    DISABLE_AUG_LIST: [gt_sampling, placeholder]
+    AUG_CONFIG_LIST:
+    - NAME: random_world_flip
+      ALONG_AXIS_LIST: [x]
+    - NAME: random_world_scaling
+      WORLD_SCALE_RANGE: [0.95, 1.05]
+
+# ============================================================================================================================
+MODEL:
+  NAME: CenterPoint
+  # ------------------------
+  VFE:
+    NAME: PillarVFE
+    WITH_DISTANCE: false
+    USE_ABSOLUTE_XYZ: true
+    USE_NORM: true
+    USE_VELOCITY_DECOMPOSITION: false
+    USE_REL_VELOCITY_DECOMPOSITION: false
+    USE_VELOCITY_OFFSET: false
+    USE_REL_VELOCITY_OFFSET: false
+    NUM_FILTERS: [32]
+  # ------------------------
+  BACKBONE_3D:
+    NAME: PillarAttention
+    ATTN_CHANNELS: 32
+    NUM_HEADS: 1
+    DROPOUT: 0.0
+    FFN_CHANNELS: 32
+    USE_LAYER_NORM: true
+  # ------------------------
+  MAP_TO_BEV:
+    NAME: PointPillarScatter
+    NUM_BEV_FEATURES: 32
+  # ------------------------
+  BACKBONE_2D:
+    NAME: BaseBEVBackbone
+    LAYER_NUMS: [3, 5, 5]
+    LAYER_STRIDES: [2, 2, 2]
+    NUM_FILTERS: [64, 64, 64]
+    UPSAMPLE_STRIDES: [1, 2, 4]
+    NUM_UPSAMPLE_FILTERS: [64, 64, 64]
+  # ------------------------
+  DENSE_HEAD:
+    NAME: RadarNeXtCenterHead2DVelTrunk    # 4-cat vel trunk (无尺寸/朝向)
+    CLASS_AGNOSTIC: true                 # classless objectness head
+    TASKS:
+    - num_class: 1
+      class_names: ['Object']
+    CODE_WEIGHTS: [1.0, 1.0, 1.0, 1.0]   # reg2+vel2 = 4
+    SPEED_REG_WEIGHT:                   # 方案1: L1 回归逐目标乘 w(s), 分母 w.sum()
+      W_MIN: 0.5                        # 静态目标(类7 恒 0 速)下限, >0 保梯度
+      W_MAX: 1.5
+      V_CAP: 5.0                        # 5 m/s 封顶
+      GAMMA: 0.7                        # 凹函数增长
+    COMMON_HEADS:
+      reg: [2, 2]
+      vel: [2, 2]
+    WEIGHT: 1.0
+    OUT_SIZE_FACTOR: 2
+    NMS_CONFIG:
+      NMS_TYPE: circle                  # circle NMS: 加权中心距平方抑制 dist = WX*dx² + WY*dy²
+      NMS_THRESH: 4.0                   # 单位: 加权 m²; 等效椭圆半径 x≈√(4/0.5)=2.83m, y≈√(4/2)=1.41m
+      NMS_WEIGHT_X: 0.5                 # x(前向)方向权重
+      NMS_WEIGHT_Y: 2.0                 # y(横向)方向权重
+      NMS_PRE_MAXSIZE: 4096
+      NMS_POST_MAXSIZE: 40
+    SCORE_THRESHOLD: 0.2
+    POST_CENTER_LIMIT_RANGE: [0, -20, -10, 200, 20, 10]
+  # ------------------------
+  POST_PROCESSING:
+    RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+    SCORE_THRESH: 0.2
+    OUTPUT_RAW_SCORE: false
+    EVAL_METRIC: center_distance
+    CENTER_DISTANCE_THRESHOLDS_M: [0.5, 1.0, 2.0]
+    NMS_CONFIG:
+      MULTI_CLASSES_NMS: true
+      NMS_TYPE: nms_gpu
+      NMS_THRESH: 0.1
+      NMS_PRE_MAXSIZE: 4096
+      NMS_POST_MAXSIZE: 40
+
+# ============================================================================================================================
+OPTIMIZATION:
+  FIX_RANDOM_SEED: true
+  BATCH_SIZE_PER_GPU: 8       # msrv2 五模型套件 bs=8 无 OOM (冒烟结论)
+  NUM_EPOCHS: 100
+  eval_interval: 100
+  early_stop:
+    enabled: false
+  OPTIMIZER: adam_onecycle
+  LR: 0.003
+  WEIGHT_DECAY: 0.01
+  MOMENTUM: 0.9
+  MOMS: [0.95, 0.85]
+  PCT_START: 0.4
+  DIV_FACTOR: 10
+  DECAY_STEP_LIST: [35, 45]
+  LR_DECAY: 0.1
+  LR_CLIP: 1.0e-07
+  LR_WARMUP: false
+  GRAD_NORM_CLIP: 10

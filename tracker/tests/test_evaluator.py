@@ -36,7 +36,6 @@ def make_ev(tmp=None, report=0):
         METRICS=SimpleNamespace(enable=0, show={}),
         MANAGER=SimpleNamespace(dt=0.1),
         DATA=SimpleNamespace(paths=[str(tmp / 'seqA'), str(tmp / 'seqB')] if tmp else []),
-        MODEL=SimpleNamespace(cfg=''),
     )
     return Evaluator(cfg, class_names=['Car', 'Pedestrian', 'Cyclist'])
 

@@ -1,0 +1,11 @@
+op concat
+case syn_08_c32_h16w40_n2
+dtype f32
+shape_in 1 32 16 40
+shape_in 1 32 16 40
+shape_out 1 64 16 40
+tol_abs 1e-05
+tol_rel 0.0001
+n_in 2
+seed 1442
+synth 1

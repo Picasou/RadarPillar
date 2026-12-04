@@ -1,0 +1,16 @@
+op conv2d
+case real_head_vel_00008696
+dtype f32
+shape_in 1 64 40 100
+shape_out 1 2 40 100
+tol_abs 1e-05
+tol_rel 0.0001
+k 1
+s 1
+prepad 0
+pad 0
+relu 0
+bn_eps 0
+layer head_vel
+frame 00008696
+split training

@@ -51,3 +51,10 @@ store/
 # tracker SIL C 链源码 symlink (指向外部 aries_tracker 工程, 不入库)
 tracker/aries_tracker
 tracker/cfg/*.sil_report.json
+
+# 算子对拍 golden 二进制 (82.7MB, 由 tools/export/nnc_export_golden.py 重导; 保留 .meta/md)
+tracker/nn_com/golden/**/*.bin
+# 厂商资源包 (1.4GB 压缩件, 本地解压使用)
+docs/20261105--MAW0101开发资源包V1.0/
+# 本地备份
+*.bak

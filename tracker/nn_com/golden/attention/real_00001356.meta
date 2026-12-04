@@ -1,0 +1,13 @@
+op attention
+case real_00001356
+dtype f32
+shape_in 1 32 151 1
+shape_out 1 32 151 1
+tol_abs 1e-05
+tol_rel 0.0001
+ffn 32
+heads 1
+ln_eps 1e-05
+w_order wqkv bqkv wout bout ln1w ln1b wff1 bff1 wff2 bff2 ln2w ln2b
+frame 00001356
+split testing

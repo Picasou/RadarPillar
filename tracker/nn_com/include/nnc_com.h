@@ -1,0 +1,280 @@
+#ifndef NNC_COM_H_
+#define NNC_COM_H_
+
+#include "nnc_types.h"
+#include "nnc_cfg.h"
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+/*____________________ enumeration ____________________*/
+typedef enum
+{
+    Nnc_State_Init = 0,
+    Nnc_State_Ready,
+    Nnc_State_Fault
+} Nnc_State_t;
+
+typedef enum
+{
+    NNC_OP_PILLARIZE = 0,
+    NNC_OP_VFE,
+    NNC_OP_ATTENTION,
+    NNC_OP_SCATTER,
+    NNC_OP_CONV2D,
+    NNC_OP_CONVTRANSPOSE2D,
+    NNC_OP_CONCAT,
+    NNC_OP_ADD,
+    NNC_OP_DECODE_NMS,
+    NNC_OP_SPARSE_BUILD,
+    NNC_OP_SPARSE_SUBM,
+    NNC_OP_SPARSE_STRIDED,
+    NNC_OP_SPARSE_TO_DENSE
+} Nnc_OpId_t;
+
+/*____________________ struct _________________________*/
+typedef struct
+{
+    f32_t* data;
+    u32_t c;
+    u32_t h;
+    u32_t w;
+} Nnc_Tensor_t;
+
+typedef struct
+{
+    u32_t cin;
+    u32_t cout;
+    u32_t k;
+    u32_t s;
+    u32_t prepad;
+    u32_t pad;
+    u8_t relu;
+    const f32_t* w;   // conv (cout,cin,k,k) / convtranspose (cin,cout,k,k)
+    const f32_t* b;   // cout
+} Nnc_ConvParam_t;
+
+typedef struct
+{
+    u32_t h;          // 输入网格高
+    u32_t w;          // 输入网格宽
+    u32_t k;          // 核大小, 只支持 3
+    u32_t s;          // 1 (SubM) 或 2
+    u32_t pad;        // 稀疏路线固定 1
+    u8_t subm;        // 1: SubM, 活跃集不变
+} Nnc_SparseBuildParam_t;
+
+typedef struct
+{
+    u32_t cin;
+    u32_t cout;
+    u32_t h;
+    u32_t w;
+    u32_t k;
+    u32_t s;
+    u32_t pad;
+    u8_t relu;
+    u8_t subm;
+    const f32_t* wgt;    // (cout,cin,k,k), BN 已折叠
+    const f32_t* bias;   // cout
+} Nnc_SparseConvParam_t;
+
+typedef struct
+{
+    u16_t* outCoords;   // (outCap,2) u16 x/y, 按 (y*W+x) 升序
+    u32_t outCap;
+    u32_t* numPerLoc;   // 9
+    u32_t* pair;        // (pairCap,2) kv 主序
+    u32_t pairCap;
+    u32_t* pairOff;     // 10
+    u32_t numOut;
+} Nnc_SparseRule_t;
+
+typedef struct
+{
+    u32_t cin;
+    u32_t cout;
+    const f32_t* w;   // (cout,cin) PyTorch 原生布局
+    const f32_t* b;   // cout
+} Nnc_VfeParam_t;
+
+typedef struct
+{
+    u32_t d;
+    u32_t f;
+    f32_t lnEps;
+    const f32_t* wqkv;   // (3d,d)
+    const f32_t* bqkv;   // 3d
+    const f32_t* wout;   // (d,d)
+    const f32_t* bout;   // d
+    const f32_t* ln1W;   // d
+    const f32_t* ln1B;   // d
+    const f32_t* wff1;   // (f,d)
+    const f32_t* bff1;   // f
+    const f32_t* wff2;   // (d,f)
+    const f32_t* bff2;   // d
+    const f32_t* ln2W;   // d
+    const f32_t* ln2B;   // d
+} Nnc_AttnParam_t;
+
+typedef struct
+{
+    u32_t hm;
+    u32_t h;
+    u32_t w;
+    f32_t scoreThres;
+    f32_t xStep;
+    f32_t yStep;
+    f32_t xMin;
+    f32_t yMin;
+    f32_t limMinX;
+    f32_t limMinY;
+    f32_t limMaxX;
+    f32_t limMaxY;
+    f32_t nmsThres;
+    f32_t nmsWx;
+    f32_t nmsWy;
+    u32_t postMax;
+} Nnc_DecodeParam_t;
+
+typedef struct
+{
+    s32_t y;
+    s32_t x;
+    u16_t n;
+    u16_t idx[NNC_MAX_PTS_PILLAR];
+} Nnc_Pillar_t;
+
+typedef struct
+{
+    f32_t x;
+    f32_t y;
+    f32_t vx;
+    f32_t vy;
+    f32_t score;
+} Nnc_Det_t;
+
+typedef struct
+{
+    f32_t x;
+    f32_t y;
+    f32_t vx;
+    f32_t vy;
+    f32_t score;
+    u32_t cell;
+} Nnc_Cand_t;
+
+typedef struct
+{
+    Nnc_OpId_t op;
+    u16_t in[3];   // 输入缓冲 id, 未用填 NNC_BUF_NONE
+    u16_t out;     // 输出缓冲 id
+    u16_t param;   // 参数块 id, 指向 Nnc_Ctx_t.param 内同类型表
+} Nnc_OpEntry_t;
+
+typedef struct
+{
+    Nnc_ConvParam_t conv[NNC_MAX_CONV_PARAM];
+    Nnc_VfeParam_t vfe[NNC_MAX_VFE_PARAM];
+    Nnc_AttnParam_t attn[NNC_MAX_ATTN_PARAM];
+    Nnc_DecodeParam_t dec[NNC_MAX_DEC_PARAM];
+} Nnc_Params_t;
+
+typedef struct
+{
+    Nnc_State_t state;
+    u32_t opNum;
+    Nnc_OpEntry_t ops[NNC_MAX_OPS];
+    Nnc_Params_t param;
+    Nnc_Tensor_t buf[NNC_NUM_BUF];
+    Nnc_Pillar_t pillar[NNC_MAX_PILLARS] NNC_ALIGNED;
+    u32_t pillarNum;
+    Nnc_Det_t det[NNC_MAX_DETS];
+    u32_t detNum;
+    s32_t cellToPillar[NNC_GRID_Y * NNC_GRID_X] NNC_ALIGNED;
+    f32_t attnQkv[NNC_ATTN_MAX_M * 3u * NNC_ATTN_D] NNC_ALIGNED;
+    f32_t attnKt[NNC_ATTN_D * NNC_ATTN_MAX_M] NNC_ALIGNED;
+    f32_t attnVp[NNC_ATTN_MAX_M * NNC_ATTN_D] NNC_ALIGNED;
+    f32_t attnRow[NNC_ATTN_MAX_M] NNC_ALIGNED;
+    f32_t attnWt[NNC_ATTN_WT_MAX] NNC_ALIGNED;
+    f32_t vfeWt[NNC_VFE_IN * NNC_VFE_OUT] NNC_ALIGNED;
+    f32_t vfeFeat[NNC_MAX_PTS_PILLAR * NNC_VFE_IN] NNC_ALIGNED;
+    f32_t vfeOut[NNC_MAX_PTS_PILLAR * NNC_VFE_OUT] NNC_ALIGNED;
+    f32_t im2col[NNC_IM2COL_COLS * NNC_IM2COL_CIN_MAX * NNC_IM2COL_K_MAX * NNC_IM2COL_K_MAX] NNC_ALIGNED;
+    f32_t convOut[NNC_CONV_COUT_MAX * NNC_IM2COL_COLS] NNC_ALIGNED;
+    Nnc_Cand_t cand[NNC_MAX_CANDS] NNC_ALIGNED;
+    u16_t sparseMapIn[NNC_SPARSE_CELL_MAX] NNC_ALIGNED;    // 格 → 输入行号+1 / 排序行号+1
+    u16_t sparseMapOut[NNC_SPARSE_CELL_MAX] NNC_ALIGNED;   // 格 → 输出行号+1
+} Nnc_Ctx_t;
+
+/*____________________ interface ______________________*/
+void nnc_init(Nnc_Ctx_t* ctx);
+u8_t nnc_net_run(Nnc_Ctx_t* ctx);
+
+/*____________________ internal ______________________*/
+// nnc_gemm_ref.c
+void nnc_gemm_ref(const f32_t* a, const f32_t* b, f32_t* y, u32_t m, u32_t n, u32_t k);
+
+// nnc_gemm.c, 架构分派
+void nnc_gemm(const f32_t* a, const f32_t* b, f32_t* y, u32_t m, u32_t n, u32_t k);
+
+// nnc_gemm_neon.c, bn 为 B 的行跨度 (convt 走原图列, 行距 != 参与列数)
+void nnc_gemm_neon(const f32_t* a, const f32_t* b, f32_t* y, u32_t m, u32_t n, u32_t k);
+void nnc_gemm_neon_s(const f32_t* a, const f32_t* b, f32_t* y, u32_t m, u32_t n, u32_t k,
+                     u32_t bn);
+void nnc_gemm_4x8(const f32_t* a, const f32_t* b, f32_t* y, u32_t k, u32_t yn, u32_t bn);
+void nnc_gemm_4x4(const f32_t* a, const f32_t* b, f32_t* y, u32_t k, u32_t yn, u32_t bn,
+                  u32_t cols);
+void nnc_gemm_scalar(const f32_t* a, const f32_t* b, f32_t* y, u32_t rows, u32_t cols,
+                     u32_t k, u32_t yn, u32_t bn);
+
+// src/ref 的标量实现, NEON 架构下供对拍与回退直接调用
+u8_t nnc_vfe_ref(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
+                 const Nnc_VfeParam_t* p, f32_t* out);
+u8_t nnc_attention_ref(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p);
+u8_t nnc_conv2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+                    const Nnc_ConvParam_t* p);
+u8_t nnc_convtranspose2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+                             const Nnc_ConvParam_t* p);
+
+// src/neon 实现
+u8_t nnc_vfe_neon(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
+                  const Nnc_VfeParam_t* p, f32_t* out);
+u8_t nnc_attention_neon(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p);
+u8_t nnc_conv2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+                     const Nnc_ConvParam_t* p);
+u8_t nnc_convtranspose2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+                              const Nnc_ConvParam_t* p);
+
+// nnc_attention.c
+void nnc_linear_row(const f32_t* x, f32_t* y, const f32_t* w, const f32_t* b, u32_t in, u32_t out);
+void nnc_layer_norm(const f32_t* x, f32_t* out, u32_t d, f32_t eps, const f32_t* w, const f32_t* b);
+f32_t nnc_gelu(f32_t x);
+
+// nnc_conv2d.c
+u32_t nnc_conv_out_size(u32_t in, u32_t k, u32_t s, u32_t pad);
+
+// nnc_decode_nms.c
+u8_t nnc_cand_before(const Nnc_Cand_t* a, const Nnc_Cand_t* b);
+
+// nnc_sparse_build.c, 格映射与 kernel offset 定位
+u8_t nnc_sparse_map_fill(const u16_t* coords, u32_t num, u32_t h, u32_t w, u16_t* map);
+u32_t nnc_sparse_map_rank(u16_t* map, u32_t cells);
+u8_t nnc_sparse_target(u32_t x, u32_t y, u32_t ky, u32_t kx, u32_t s, u32_t pad,
+                       u32_t hout, u32_t wout, u32_t* outX, u32_t* outY);
+
+// nnc_sparse_subm.c, subm 与 strided 共用的 gather-GEMM-scatter
+u8_t nnc_sparse_conv_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u32_t num,
+                         const Nnc_SparseConvParam_t* p, f32_t* out, u16_t* outCoords,
+                         u32_t outCap, u32_t* numOut);
+
+// nnc_time.c
+u64_t nnc_time_ns(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

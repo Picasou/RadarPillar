@@ -1,0 +1,10 @@
+op add
+case real_00008696
+dtype f32
+shape_in 1 64 40 100
+shape_in 1 64 40 100
+shape_out 1 64 40 100
+tol_abs 1e-05
+tol_rel 0.0001
+frame 00008696
+split training

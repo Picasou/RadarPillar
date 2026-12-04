@@ -1,0 +1,10 @@
+op add
+case syn_06_c8_h40w8
+dtype f32
+shape_in 1 8 40 8
+shape_in 1 8 40 8
+shape_out 1 8 40 8
+tol_abs 1e-05
+tol_rel 0.0001
+seed 1540
+synth 1

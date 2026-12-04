@@ -1,0 +1,5 @@
+- 确认文件夹D:\\DataSet\\548\\DataSet\\train*548*dataset下的所有数据集，目标和点云均来自548的
+- 将D:\\DataSet\\548\\DataSet\\train*548*dataset 数据生成对应的pkl
+- 将以下的模型中的数据集配置进行替换，按照新的数据集D:\\DataSet\\548\\DataSet\\train*548*dataset进行配置，数据集要对号入座，完成后检查对应的sh，进行冒烟测试msrv2*pp64*ch2d*veltrunk*gt548*normal.yaml、msrv2*pp64*ch2d*veltrunk*wreg*gt548*normal.yaml、msrv2*pp64*ch2d*veltrunk*wreg*hm*gt548*normal.yaml使用model-train skill 进行训练 ，100epoch + 固定种子 + 30min cc-connect 汇报
+- 使用skill data-replay   ： 需要注入原始数据集为D:\\DataSet\\548\\DataSet\\test*548，你随机抽选10组数据作为回灌的数据集，总的数据放在D:\\DataSet\\548\\DataSet\\.test; 使用训练好的模型msrv2*pp64*ch2d*veltrunk*gt548*normal.yaml、msrv2*pp64*ch2d*veltrunk*wreg*gt548*normal.yaml、msrv2*pp64*ch2d*veltrunk*wreg*hm*gt548_normal.yaml进行回灌，需要使用548的点云（rosbag当中的548的点云，这里的帧率看一下是50h还是100hz 也要在回灌配置中改）
+- 将刚刚的回灌数据，每组里面随机抽出3个，通过AUTOSIL data2mp4skill - [数据树右键 → 可视化导出 → 导出为 MP4]，保存到D:\\DataSet\\548\\DataSet\\.test\\video ,名字就是模型的名字，加数据的名字；然后将这些视频通过刚刚model-train 这个skill 的cc connect链路发送。

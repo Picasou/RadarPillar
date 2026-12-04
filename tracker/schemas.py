@@ -279,8 +279,8 @@ class CfgVds:
 class CfgRun:
     """运行配置 - 对齐 RUN。"""
     mode: int                   # 0=display  1=normal  2=regress
-    save: int                   # 0=不保存  1=保存(航迹结果落盘)
-    overlap: int                # 航迹bin落盘(写回数据源 radar.default/0200|0201): 0=另存(mode=1→00001, mode=2→00002, 同名覆盖)  1=覆盖原始 00000(可视化图恒覆盖)
+    save: int                   # 0=航迹bin不留档(评估后删本次产出)  1=保留
+    overlap: int                # 航迹bin落盘: 0=另存(SIL.out_suffix, 产物已存在跳过续跑)  1=覆盖原始(写 00000)
     delay: int                  # 雷达滞后实际帧数 (点云 i 配 vdd[i-delay], 对齐 ego 环形缓冲 use_idx)
     vds: CfgVds
     accum_frames: int = 1       # 点云叠加帧数 (1=不叠加)
@@ -296,53 +296,11 @@ class CfgData:
 
 
 @dataclass
-class CfgModel:
-    """模型配置 - 对齐 MODEL。"""
-    cfg: str                    # 模型结构 yaml
-    ckpt: str                   # 权重路径
-    score_thresh: float
-    device: str = 'auto'        # auto | cuda | cpu (auto=有 GPU 走 cuda 否则 cpu)
-
-
-@dataclass
-class CfgFilterParaKf:
-    """KF 参数 - 对齐 FILTER.para.para_kf。dim 是量测维(状态恒 4 维)。"""
-    dim: int                    # 量测维: 2=仅(x/y)  4=(x/y/vx/vy); 状态恒 [x,y,vx,vy]
-    q_acc: float = 5.0          # 过程噪声加速度标准差 (m/s²), CV 离散白噪声模型按 dt 展开为 Q
-    r: float = 0.5              # 量测噪声协方差 (标量→对角阵, dim×dim)
-
-
-@dataclass
-class CfgFilterPara:
-    """滤波参数 - 对齐 FILTER.para。"""
-    para_abf: dict              # alpha/beta (代码归一化)
-    para_kf: CfgFilterParaKf
-    para_ekf: dict
-    para_imm: dict
-
-
-@dataclass
-class CfgFilter:
-    """滤波配置 - 对齐 FILTER。"""
-    type: int                   # 1=α-β  2=KF  3=EKF  4=IMM
-    para: CfgFilterPara
-
-
-@dataclass
-class CfgMatch:
-    """关联配置 - 对齐 MATCH。"""
-    gap_type: int               # 1=欧氏  2=马氏
-    gap_dim: int                # 2=x/y  3=x/y/dpl
-    gap_weight: list[float]
-    thresh: float
-
-
-@dataclass
 class CfgVisual:
-    """可视化配置 - 对齐 VISUAL。"""
-    enable: int                 # 总开关: 0=完全不出图  1=可视化
-    save: list                  # 落盘格式数组: 1=GIF  2=PNG序列  3=MP4; 空数组=不落盘
-    show: dict                  # points/tracks/objs/gts
+    """可视化配置 - 对齐 VISUAL。C 链已不用, 全默认可缺省。"""
+    enable: int = 0             # 总开关: 0=完全不出图  1=可视化
+    save: list = field(default_factory=list)     # 落盘格式数组: 1=GIF  2=PNG序列  3=MP4; 空数组=不落盘
+    show: dict = field(default_factory=dict)     # points/tracks/objs/gts
     range: Optional[list] = None    # 固定坐标 [x_lo, x_hi, y_lo, y_hi]
     test_val: Optional[list] = None    # test/val 序列名列表(命中加黑边框)
     cam_rotate: int = 0             # 相机画面转正: 0=不转 1=逆时针90° 2=180° 3=顺时针90°
@@ -366,26 +324,8 @@ class CfgEvaluate:
 
 @dataclass
 class CfgManager:
-    """航迹管理配置 - 对齐 MANAGER。"""
-    birth_heat: int
-    death_heat: int
-    dt: float
-    history_horizon: float
-    adapter: dict               # smooth/markov
-    prob_output: int = 80       # 上桌存在概率线
-    birth_pos_std: float = 0.5  # 出生位置标准差 (m), P₀ 对角用
-    birth_vel_std: float = 5.0  # 出生速度标准差 (m/s), P₀ 对角用
-    merge_dist: float = 1.0     # 重复航迹合并距离门限 (m), 中心距小于此值合并 (≤0 关闭)
-    birth_min_range: float = 2.0  # 近距建轨抑制 (m), 距 ego 小于此值的观测不建轨 (≤0 关闭)
-
-
-@dataclass
-class CfgVelocity:
-    """速度量测链配置 - 对齐 VELOCITY (历史位置滑窗头尾差分 + α-β 平滑 → KF 速度量测)。"""
-    enable: int = 1             # 1=启用速度量测链 (0=沿用检测 vx/vy 占位 0)
-    window_s: float = 1.0       # 头尾差分滑窗时长 (s)
-    alpha: float = 0.5          # α-β 速度平滑增益 α
-    beta: float = 0.5           # α-β 速度平滑增益 β (加速度通道)
+    """航迹管理配置 - 对齐 MANAGER。其余参数已收敛至 C 链(aries tracker_cfg.h), 仅 dt 留给评估侧."""
+    dt: float = 0.1             # 帧间隔 (s)
 
 
 @dataclass
@@ -409,17 +349,14 @@ class CfgSil:
 
 @dataclass
 class Cfg:
-    """配置 - 镜像 cfg.yaml 的 10 大组。"""
+    """配置 - 镜像 cfg.yaml 的分组。VISUAL 仅 visualizer/测试在用, 可缺省。"""
     RUN: CfgRun
     DATA: CfgData
-    MODEL: CfgModel
-    FILTER: CfgFilter
-    MATCH: CfgMatch
-    VISUAL: CfgVisual
     METRICS: CfgMetrics
     EVALUATE: CfgEvaluate
-    MANAGER: CfgManager
-    VELOCITY: CfgVelocity = field(default_factory=CfgVelocity)
+    # 可缺省段带默认值, dataclass 要求排在必填段之后 (相对顺序不变, kwargs 构造与声明序无关)
+    MANAGER: CfgManager = field(default_factory=CfgManager)
+    VISUAL: CfgVisual = field(default_factory=CfgVisual)
     LOG: CfgLog = field(default_factory=CfgLog)
     SIL: CfgSil = field(default_factory=CfgSil)
 
@@ -432,15 +369,12 @@ class Cfg:
             raw = yaml.safe_load(f)
 
         _MAP = {
-            'RUN': CfgRun, 'DATA': CfgData, 'MODEL': CfgModel,
-            'FILTER': CfgFilter, 'MATCH': CfgMatch,
+            'RUN': CfgRun, 'DATA': CfgData,
             'VISUAL': CfgVisual, 'METRICS': CfgMetrics,
             'EVALUATE': CfgEvaluate,
-            'MANAGER': CfgManager, 'VELOCITY': CfgVelocity, 'LOG': CfgLog,
+            'MANAGER': CfgManager, 'LOG': CfgLog,
             'SIL': CfgSil,
-            'vds': CfgVds, 'para': CfgFilterPara,
-            'para_kf': CfgFilterParaKf, 'para_abf': dict,
-            'para_ekf': dict, 'para_imm': dict,
+            'vds': CfgVds,
         }
 
         def _build(sub_cls, data):
@@ -492,45 +426,6 @@ class Cfg:
             if not isinstance(v, str) or not v:
                 raise ValueError(f"DATA.{f} must be non-empty str, got {type(v).__name__}: {v}")
 
-        # MODEL
-        if not isinstance(self.MODEL.cfg, str) or not self.MODEL.cfg:
-            raise ValueError(f"MODEL.cfg must be non-empty str, got {self.MODEL.cfg}")
-        if not isinstance(self.MODEL.ckpt, str) or not self.MODEL.ckpt:
-            raise ValueError(f"MODEL.ckpt must be non-empty str, got {self.MODEL.ckpt}")
-        self._check_float(self.MODEL.score_thresh, 0, 1, 'MODEL.score_thresh')
-        if self.MODEL.device not in ('auto', 'cuda', 'cpu'):
-            raise ValueError(f"MODEL.device must be 'auto'|'cuda'|'cpu', got {self.MODEL.device}")
-
-        # FILTER
-        self._check_int(self.FILTER.type, 1, 4, 'FILTER.type')
-        if 'alpha' not in self.FILTER.para.para_abf:
-            raise ValueError("FILTER.para.para_abf must contain 'alpha'")
-        if 'beta' not in self.FILTER.para.para_abf:
-            raise ValueError("FILTER.para.para_abf must contain 'beta'")
-        self._check_float_gt(self.FILTER.para.para_abf['alpha'], 0, 'FILTER.para.para_abf.alpha')
-        self._check_float_gt(self.FILTER.para.para_abf['beta'], 0, 'FILTER.para.para_abf.beta')
-        self._check_int(self.FILTER.para.para_kf.dim, 2, 4, 'FILTER.para.para_kf.dim')
-        # 状态恒 4 维 → Q 由 q_acc 按 dt 展开; R 按量测维 dim
-        self._check_float_gt(self.FILTER.para.para_kf.q_acc, 0, 'FILTER.para.para_kf.q_acc')
-        self._check_matrix(self.FILTER.para.para_kf.r, self.FILTER.para.para_kf.dim, 'FILTER.para.para_kf.r')
-        if self.FILTER.type >= 3:
-            self._check_int(self.FILTER.para.para_ekf.get('dim', 4), 2, 4, 'FILTER.para.para_ekf.dim')
-            self._check_float_gt(self.FILTER.para.para_ekf.get('q_acc', 5.0), 0, 'FILTER.para.para_ekf.q_acc')
-            self._check_matrix(self.FILTER.para.para_ekf.get('r'), self.FILTER.para.para_ekf.get('dim', 4), 'FILTER.para.para_ekf.r')
-
-        # MATCH
-        self._check_int(self.MATCH.gap_type, 1, 2, 'MATCH.gap_type')
-        self._check_int(self.MATCH.gap_dim, 2, 3, 'MATCH.gap_dim')
-        if not isinstance(self.MATCH.gap_weight, list):
-            raise ValueError(f"MATCH.gap_weight must be list, got {type(self.MATCH.gap_weight).__name__}")
-        # gap() 索引 weight[0/1] (位置x/y), weight[2] (多普勒) 仅 gap_dim=3 用; 须 >=3
-        if len(self.MATCH.gap_weight) < 3:
-            raise ValueError(f"MATCH.gap_weight length ({len(self.MATCH.gap_weight)}) must be >= 3 (x/y/doppler)")
-        for i, w in enumerate(self.MATCH.gap_weight):
-            if not isinstance(w, (int, float)) or w < 0:
-                raise ValueError(f"MATCH.gap_weight[{i}] must be >=0 number, got {w}")
-        self._check_float(self.MATCH.thresh, 0, None, 'MATCH.thresh')
-
         # VISUAL
         self._check_int(self.VISUAL.enable, 0, 1, 'VISUAL.enable')
         s = self.VISUAL.save
@@ -563,29 +458,7 @@ class Cfg:
             raise ValueError(f"EVALUATE.template must be non-empty str, got {self.EVALUATE.template}")
 
         # MANAGER
-        self._check_int(self.MANAGER.birth_heat, 0, None, 'MANAGER.birth_heat')
-        self._check_int(self.MANAGER.death_heat, 1, None, 'MANAGER.death_heat')   # ≥1: 0 会连当帧刚量测航迹一并删除
-        self._check_float(self.MANAGER.merge_dist, 0, None, 'MANAGER.merge_dist')
-        self._check_float(self.MANAGER.birth_min_range, 0, None, 'MANAGER.birth_min_range')
-        self._check_int(self.MANAGER.prob_output, 0, 100, 'MANAGER.prob_output')
         self._check_float_gt(self.MANAGER.dt, 0, 'MANAGER.dt')
-        self._check_float_gt(self.MANAGER.history_horizon, 0, 'MANAGER.history_horizon')
-        self._check_int(self.MANAGER.adapter.get('smooth', 0), 0, 1, 'MANAGER.adapter.smooth')
-        self._check_int(self.MANAGER.adapter.get('markov', 0), 0, 1, 'MANAGER.adapter.markov')
-        tm = self.MANAGER.adapter.get('type_markov', {})
-        cn = tm.get('class_names', ['Car', 'Pedestrian', 'Cyclist'])
-        if not isinstance(cn, list) or not cn or not all(isinstance(x, str) and x for x in cn):
-            raise ValueError(f"MANAGER.adapter.type_markov.class_names 须为非空字符串列表, got {cn}")
-        self._check_float(tm.get('p_stay', 0.95), 0, 1, 'MANAGER.adapter.type_markov.p_stay')
-        self._check_float(tm.get('accuracy', 0.7), 0, 1, 'MANAGER.adapter.type_markov.accuracy')
-        self._check_float_gt(self.MANAGER.birth_pos_std, 0, 'MANAGER.birth_pos_std')
-        self._check_float_gt(self.MANAGER.birth_vel_std, 0, 'MANAGER.birth_vel_std')
-
-        # VELOCITY
-        self._check_int(self.VELOCITY.enable, 0, 1, 'VELOCITY.enable')
-        self._check_float_gt(self.VELOCITY.window_s, 0, 'VELOCITY.window_s')
-        self._check_float_gt(self.VELOCITY.alpha, 0, 'VELOCITY.alpha')
-        self._check_float_gt(self.VELOCITY.beta, 0, 'VELOCITY.beta')
 
         # LOG
         self._check_int(self.LOG.enable, 0, 1, 'LOG.enable')

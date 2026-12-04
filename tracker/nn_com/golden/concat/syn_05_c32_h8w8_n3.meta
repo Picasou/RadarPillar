@@ -1,0 +1,12 @@
+op concat
+case syn_05_c32_h8w8_n3
+dtype f32
+shape_in 1 32 8 8
+shape_in 1 32 8 8
+shape_in 1 32 8 8
+shape_out 1 96 8 8
+tol_abs 1e-05
+tol_rel 0.0001
+n_in 3
+seed 1439
+synth 1

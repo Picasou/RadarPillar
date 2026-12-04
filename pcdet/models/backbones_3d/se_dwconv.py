@@ -37,6 +37,11 @@ class SEDWConv(nn.Module):
     def forward(self, batch_dict):
         pf = batch_dict['pillar_features']           # (M, C_in)
         coords = batch_dict['voxel_coords']           # (M, 4) [b, z, y, x]
+        # 空批次守卫: 整帧无回波 → 0 pillar, 空张量取 max 会 RuntimeError; 输出全零 BEV, 该帧合理无检出
+        if pf.numel() == 0:
+            batch_dict['spatial_features'] = pf.new_zeros(
+                (batch_dict.get('batch_size', 1), self.num_point_features, self.ny, self.nx))
+            return batch_dict
         batch_size = int(coords[:, 0].max().int().item()) + 1
 
         # scatter → BEV（z 维恒 0，(b,y,x) 唯一 — voxelization 保证）

@@ -46,12 +46,15 @@ def load_struct_dtype(json_path):
     Returns:
         (dtype, total_size, output_names):
             dtype         : np.dtype,itemsize == total_size(以 total_size 为准补 padding)
-            total_size    : structures[0].total_size
+            total_size    : 选中结构体(字段最多者)的 total_size
             output_names  : list[str],按 fields 顺序的 output_name(缺则 fallback 到 name)
     """
     with open(json_path) as f:
         spec = json.load(f)
-    st = spec['structures'][0]
+    # schema 2.0 起 structures 可能先声明 header 再声明记录体(如 LABELS: gt_radar_target_header
+    # 8B + gt_radar_target_info 27B,但每帧 bin 落盘仍是纯记录体无 header);选字段最多的结构体,
+    # 单结构 spec 行为与旧版 structures[0] 完全一致
+    st = max(spec['structures'], key=lambda s: len(s['fields']))
     total_size = st['total_size']
     fields = st['fields']
 

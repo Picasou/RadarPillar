@@ -77,7 +77,14 @@ MODEL:
     VOXEL_SIZE: [2.0, 1.0, 20.0]
     MAX_POINTS_PER_VOXEL: 16
     MAX_NUMBER_OF_VOXELS: {train: 4096, test: 4096}
-  GLOBAL_NMS: {CENTER_RADIUS: 1.0, VELOCITY_RADIUS: 1.0, POST_MAX_SIZE: 500}
+  # 全局 NMS: 与基线 gt548 同口径(velocity_ellipse + post 40), 三支框拼接后用
+  GLOBAL_NMS:
+    NMS_ELLIPSE_LENGTH: 5.0
+    NMS_ELLIPSE_WIDTH: 2.0
+    NMS_ELLIPSE_THRESH: 1.5
+    NMS_ELLIPSE_MIN_SPEED: 0.5
+    NMS_ELLIPSE_FALLBACK_RADIUS: 1.0
+    POST_MAX_SIZE: 40
   # ------------------------
   VFE:
     NAME: PillarVFE
@@ -123,10 +130,14 @@ MODEL:
     WEIGHT: 1.0
     OUT_SIZE_FACTOR: 2
     NMS_CONFIG:
-      NMS_TYPE: circle                  # circle NMS: 中心距平方抑制
-      NMS_THRESH: 1.3                   # 单位 m²; 2×2 模板等效 rotate-NMS IoU0.1 ≈ (1.15 m)²
+      NMS_TYPE: velocity_ellipse        # 与基线 gt548 同口径
+      NMS_ELLIPSE_LENGTH: 5.0
+      NMS_ELLIPSE_WIDTH: 2.0
+      NMS_ELLIPSE_THRESH: 1.5
+      NMS_ELLIPSE_MIN_SPEED: 0.5
+      NMS_ELLIPSE_FALLBACK_RADIUS: 1.0
       NMS_PRE_MAXSIZE: 4096
-      NMS_POST_MAXSIZE: 500
+      NMS_POST_MAXSIZE: 40
     SCORE_THRESHOLD: 0.2
     POST_CENTER_LIMIT_RANGE: [0, -20, -10, 200, 20, 10]
   # ------------------------

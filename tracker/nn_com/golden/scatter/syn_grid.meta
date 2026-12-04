@@ -1,0 +1,10 @@
+op scatter
+case syn_grid
+dtype f32
+shape_in 1 8 5 1
+shape_out 1 8 8 16
+tol_abs 1e-05
+tol_rel 0.0001
+grid 8 16
+synth 1
+seed 1834

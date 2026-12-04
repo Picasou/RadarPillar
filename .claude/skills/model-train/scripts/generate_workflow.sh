@@ -5,7 +5,7 @@
 # skill 对每个 tag 自动:
 #   1. 找 experiments/SH/train_rpillar_<tag>.sh + experiments/YAML/<tag>.yaml
 #   2. 从 templates/full_chain.template.sh 生成 train_<tag>_full.sh (train+eval+pickbest+resbag)
-#   3. 串行调度: marker 跳过 + retry + 结论文档
+#   3. 串行调度: marker 记录训练次数 + retry + 结论文档
 #
 # 例:
 #   bash scripts/generate_workflow.sh --tasks "n2,n3" --max-retry 3
@@ -70,7 +70,7 @@ YAML_ROOT="${ROOT}/${YAML_DIR#../}"
 if [ -n "$TASK_OVERRIDE" ]; then
     TASK="$TASK_OVERRIDE"
 else
-    TAGS_CONCAT="$(printf '%s' "${TAGS[@]}")"
+    (IFS=-; TAGS_CONCAT="${TAGS[*]}")
     TASK="train-${TAGS_CONCAT}"
 fi
 # 生成的中间脚本一律进 .tmp/, 不污染正式目录 (experiments/ tools/ 项目根)
@@ -79,6 +79,10 @@ mkdir -p "$RUN_DIR"
 WORKFLOW_SH="$RUN_DIR/workflow_${TASK#train-}.sh"
 LOG="/tmp/${TASK}.log"
 BRIEF_OUT="/tmp/${TASK}.brief.out"
+CCSESSION_LOCK="/tmp/${TASK}.ccsession"
+
+# 一次 model-train 调用锁定远程汇报目标：cc-connect 当前对话 / 本地自动选择 / 本地模式。
+bash "$SKILL_DIR/helpers/cc_target.sh" lock "$TASK" "$ROOT"
 
 echo "[generate_workflow] TASK=$TASK  tags=(${TAGS[*]})  retry=$MAX_RETRY  epochs=$EPOCHS  bs=$BS"
 
@@ -96,18 +100,19 @@ for tag in "${TAGS[@]}"; do
     sed -e "s#__TAG__#$tag#g" \
         -e "s#__MODEL__#$model#g" \
         -e "s#__CFG__#$cfg#g" \
+        -e "s#__TASK__#$TASK#g" \
         -e "s#__FULL_FILENAME__#$(basename "$full")#g" \
         "$TEMPLATE" > "$full"
     chmod +x "$full"
     FULL_SCRIPTS+=("$full")
 done
 
-# === 写 workflow (循环内置 marker 跳过 + retry, 直接调 _full.sh) ===
+# === 写 workflow (循环内置 marker 记录训练次数 + retry, 直接调 _full.sh) ===
 cat > "$WORKFLOW_SH" <<'OUTER_EOF'
 #!/bin/bash
 # __WF_FILENAME__ — 自动生成 by model-train skill
 # 生成时间: __GEN_TIME__  task=__TASK__
-# 串行调各模型 _full.sh (train+eval+pickbest[max+median]+resbag); marker 跳过+retry; 全完出结论文档
+# 串行调各模型 _full.sh (train+eval+pickbest[max+median]+resbag); marker 记录训练次数+retry; 全完出结论文档
 #
 # 监控:
 #   tmux attach -t rpillar___TASK__
@@ -141,7 +146,7 @@ rm -f "$DONE_FILE"
 
 derive_tag() { local b; b="$(basename "$1")"; b="${b#train_}"; printf '%s' "${b%_full.sh}"; }
 
-run_model() {   # run_model <full.sh> <tag>: 退出码契约 (_full.sh 自含 marker 跳过) + retry N
+run_model() {   # run_model <full.sh> <tag>: 退出码契约 (_full.sh 自含 marker 记录训练次数) + retry N
     local fs="$1" tag="$2" try rc
     for try in $(seq 1 "$MAX_RETRY"); do
         echo "[workflow] ${tag} try ${try}/${MAX_RETRY}"
@@ -170,6 +175,11 @@ python "$CONCLUSION" --dataset "__DATASET__" --root "${ROOT}/output/train_log" \
     -o "$REPORT" 2>&1 | tail -1 || echo "[workflow] 数据表生成失败 (不阻塞)"
 # 报告模板骨架附在数据表后 (判断段留给 LLM/人填)
 [ -f "$REPORT_TPL" ] && printf '\n\n---\n## 报告结构参照 (模板)\n\n' >> "$REPORT" && cat "$REPORT_TPL" >> "$REPORT"
+
+# === cc-connect 批次总结推送 (锁文件存在才推, 失败不阻塞) ===
+bash "${SKILL_DIR}/helpers/cc_push.sh" "${TASK}" \
+    -m "[${TASK}] 全批完成 pass=${PASS_COUNT} fail=${FAIL_COUNT} 失败=[${FAILED_TASKS[*]}] 报告=${REPORT}" \
+    || echo "[workflow] WARN: cc-connect 总结推送失败"
 
 touch "$DONE_FILE"
 echo "[workflow] DONE $(date)  pass=${PASS_COUNT}  fail=${FAIL_COUNT}  report=$REPORT"
@@ -216,5 +226,6 @@ echo "  bash $SKILL_DIR/helpers/tmux_spawn.sh rpillar_$TASK \"$ROOT\" \\"
 echo "      \"bash $WORKFLOW_SH 2>&1 | tee $LOG\""
 echo "  ( crontab -l 2>/dev/null"
 echo "    echo \"*/10 * * * * bash $SKILL_DIR/scripts/brief.sh $TASK $BRIEF_OUT >> $LOG 2>&1\""
+echo "    echo \"*/10 * * * * sleep 20 && bash $SKILL_DIR/scripts/push_progress.sh $TASK >> /tmp/${TASK}.push.log 2>&1\""
 echo "    echo \"*/10 * * * * sleep 30 && bash $SKILL_DIR/helpers/watchdog.sh $TASK $WORKFLOW_SH\""
 echo "  ) | crontab -"

@@ -30,6 +30,15 @@ if [ -f "$LOCK" ]; then
     exit 0
 fi
 
+# === 完成守卫: 批次已完成 (workflow 末尾 touch /tmp/<TASK>.done) → 不重启 ===
+# 背景: 批次正常跑完后 tmux session 自然退出, 旧逻辑只查会话在不在, 会把"完成"误判成
+#       "死亡"而重启整批 (先例: veltrunk-1027 2026-10-29 15:20 完成后 30s 被重启, 空跑 16 分钟复验链)
+DONE_FILE="/tmp/${TASK}.done"
+if [ -f "$DONE_FILE" ]; then
+    echo "[$(date '+%F %T')] watchdog: ✓ ${DONE_FILE} 存在 (批次已完成), 不重启" >> "$LOG"
+    exit 0
+fi
+
 # === H2: cron 自我守护 ===
 CRON_ALIVE=false
 if pgrep -x cron >/dev/null 2>&1 || pgrep -x crond >/dev/null 2>&1; then
@@ -55,6 +64,18 @@ if tmux has-session -t "$SESSION" 2>/dev/null; then
     PANE_PID=$(tmux list-panes -t "$SESSION" -F "#{pane_pid}" 2>/dev/null | head -1)
     if [ -n "$PANE_PID" ] && [ -d "/proc/$PANE_PID" ]; then
         DRIVER_ALIVE=true
+    fi
+fi
+# 兜底: workflow 主进程仍活着 (启动时写 /tmp/<TASK>.driver.pid), 即使 tmux 会话查不到也不重启;
+# 排除 zombie 态 (进程已死未收尸, /proc 条目还在)
+if ! $DRIVER_ALIVE && [ -f "/tmp/${TASK}.driver.pid" ]; then
+    DPID="$(cat "/tmp/${TASK}.driver.pid" 2>/dev/null)"
+    if [ -n "$DPID" ] && [ -r "/proc/$DPID/status" ]; then
+        DSTATE="$(awk '/^State:/{print $2}' "/proc/$DPID/status" 2>/dev/null)"
+        if [ -n "$DSTATE" ] && [ "$DSTATE" != "Z" ]; then
+            DRIVER_ALIVE=true
+            echo "[$(date '+%F %T')] watchdog: tmux 会话不在但 driver pid=$DPID 存活, 不重启" >> "$LOG"
+        fi
     fi
 fi
 

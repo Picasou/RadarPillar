@@ -216,7 +216,7 @@ class RadarNeXtCenterHead2DVelTrunk(RadarNeXtCenterHead2DTrunk):
         return pred_dicts
 
     def post_processing(self, batch_point_preds, batch_hm, post_center_range):
-        """Global classless circle NMS; threshold is squared center distance."""
+        """Global classless NMS: circle(默认)或 velocity_ellipse(NMS_TYPE 分派)。"""
         from ..model_utils import centernet_utils
 
         nms_cfg = self.model_cfg.NMS_CONFIG
@@ -239,10 +239,25 @@ class RadarNeXtCenterHead2DVelTrunk(RadarNeXtCenterHead2DTrunk):
                 selected = candidates
                 selected_scores = scores
             else:
-                dets = torch.stack([candidates[:, 0], candidates[:, 1], scores], dim=1)
-                keep = centernet_utils._circle_nms(
-                    dets, min_radius=float(nms_cfg.NMS_THRESH),
-                    post_max_size=int(nms_cfg.NMS_POST_MAXSIZE))
+                if str(nms_cfg.get('NMS_TYPE', 'circle')) == 'velocity_ellipse':
+                    dets = torch.stack(
+                        [candidates[:, 0], candidates[:, 1], scores,
+                         candidates[:, 2], candidates[:, 3]], dim=1)
+                    keep = centernet_utils._velocity_ellipse_nms(
+                        dets,
+                        thresh=float(nms_cfg.get('NMS_ELLIPSE_THRESH', 1.0)),
+                        ellipse_length=float(nms_cfg.get('NMS_ELLIPSE_LENGTH', 5.0)),
+                        ellipse_width=float(nms_cfg.get('NMS_ELLIPSE_WIDTH', 2.0)),
+                        min_speed=float(nms_cfg.get('NMS_ELLIPSE_MIN_SPEED', 0.5)),
+                        fallback_radius=float(nms_cfg.get('NMS_ELLIPSE_FALLBACK_RADIUS', 1.0)),
+                        post_max_size=int(nms_cfg.NMS_POST_MAXSIZE))
+                else:
+                    dets = torch.stack([candidates[:, 0], candidates[:, 1], scores], dim=1)
+                    keep = centernet_utils._circle_nms(
+                        dets, min_radius=float(nms_cfg.NMS_THRESH),
+                        post_max_size=int(nms_cfg.NMS_POST_MAXSIZE),
+                        wx=float(nms_cfg.get('NMS_WEIGHT_X', 1.0)),
+                        wy=float(nms_cfg.get('NMS_WEIGHT_Y', 1.0)))
                 selected = candidates[keep]
                 selected_scores = scores[keep]
             prediction_dicts.append({

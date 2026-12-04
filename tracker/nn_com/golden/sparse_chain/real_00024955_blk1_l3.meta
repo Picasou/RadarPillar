@@ -1,0 +1,16 @@
+op sparse_chain
+case real_00024955_blk1_l3
+dtype f32
+shape_in 1 64 363 1
+shape_out 1 64 363 1
+tol_abs 1e-05
+tol_rel 0.0001
+k 3
+stride 1
+pad 1
+subm 1
+relu 1
+grid 80 200
+coord_cols x y
+order sorted_yw
+frame 00024955 layer blk1_l3

@@ -75,14 +75,7 @@ if [ -z "${OUTPUT_ROOT:-}" ]; then
 fi
 LOG_DIR=${OUTPUT_ROOT}/logs
 LOG=${LOG_DIR}/train_$(date +%Y%m%d-%H%M%S).log
-MARKER=${OUTPUT_ROOT}/${TAG}.done
-
-# 幂等自跳过: 上次整链已完成 (marker 在 OUTPUT_ROOT 内) → 直接成功退出
-if [ -f "$MARKER" ]; then
-    echo "[__TAG__] 已完成 (marker=$MARKER), 跳过"
-    exit 0
-fi
-
+# marker 仅记录该 tag 的训练链完成次数；任何路径都不依据 marker 跳过训练。
 export CUDA_VISIBLE_DEVICES=$GPU
 mkdir -p "$LOG_DIR"
 echo "$OUTPUT_ROOT" > "${OUTPUT_ROOT}/${TAG}.root"
@@ -242,6 +235,13 @@ python .claude/skills/resbag/resbag.py make \
 
 [ -f "${OUTPUT_ROOT}/model_store.yaml" ] || { echo "[__TAG__] ERROR: model_store.yaml 未落盘"; exit 1; }
 
-# === step 6: 落 marker (workflow oracle 判 idempotent) ===
-touch "$MARKER"
-echo "[__TAG__] ALL DONE  $OUTPUT_ROOT  marker=$MARKER  $(date)"
+# === step 5.5: cc-connect 推送结果卡 + 盖章可视化图 (取落袋图不重生成; 锁文件存在才推; 失败不阻塞) ===
+bash .claude/skills/model-train/scripts/push_results.sh "__TASK__" "$OUTPUT_ROOT" "__TAG__" \
+    || echo "[__TAG__] WARN: cc-connect 结果推送失败 (不阻塞链路)"
+
+# === step 6: 记录训练次数（不用于判断是否训练） ===
+MARKER="${OUTPUT_ROOT}/${TAG}.done"
+PREV_RUNS="$(grep -m1 -oE '^[0-9]+' "$MARKER" 2>/dev/null || echo 0)"
+RUNS=$((PREV_RUNS + 1))
+printf '%s\nlast=%s\n' "$RUNS" "$(date '+%F %T')" > "${MARKER}.tmp.$$" && mv -f "${MARKER}.tmp.$$" "$MARKER"
+echo "[__TAG__] ALL DONE  $OUTPUT_ROOT  training_runs=$RUNS  marker=$MARKER  $(date)"

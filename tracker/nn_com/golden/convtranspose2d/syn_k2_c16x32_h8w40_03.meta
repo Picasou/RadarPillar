@@ -1,0 +1,15 @@
+op convtranspose2d
+case syn_k2_c16x32_h8w40_03
+dtype f32
+shape_in 1 16 8 40
+shape_out 1 32 16 80
+tol_abs 1e-05
+tol_rel 0.0001
+k 2
+s 2
+prepad 0
+pad 0
+relu 1
+bn_eps 0
+seed 1337
+synth 1

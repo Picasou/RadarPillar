@@ -1,0 +1,10 @@
+op sparse_to_dense
+case real_00013714
+dtype f32
+shape_in 1 32 59 1
+shape_out 1 32 80 200
+tol_abs 1e-05
+tol_rel 0.0001
+grid 80 200
+out_mode sparse
+frame 00013714
