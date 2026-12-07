@@ -9,6 +9,8 @@
 
 #include "trk_api.h"
 #include "trk_model_pack.h"
+#include "trk_platform.h"
+#include "trk_sched.h"
 #include "nnc.h"       // native 后端依赖 nn_com 类型 (Nnc_Ctx_t / Nnc_Det_t)
 
 #ifdef __cplusplus

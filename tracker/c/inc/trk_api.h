@@ -209,7 +209,7 @@ typedef struct
 } Trk_Timing_t;
 
 /*____________________ interface ______________________*/
-// 初始化: 读 cfg + 模型包, 构建单核流水线; 返回 TRUE/FALSE。coreNum != 1 直接拒绝。
+// 初始化: 读 cfg + 模型包, 构建流水线; 返回 TRUE/FALSE。coreNum 须在 1..4 (1 单核, >1 多核)。
 u8_t Trk_Init(const Trk_Cfg_t* cfg);
 // 单帧: in -> out; 返回本帧状态
 Trk_Status_t Trk_Step(const Trk_In_t* in, Trk_Out_t* out);

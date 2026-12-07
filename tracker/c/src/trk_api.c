@@ -138,11 +138,15 @@ u8_t Trk_Init(const Trk_Cfg_t* cfg)
         return FALSE;
     }
     gCfg = *cfg;
-    // 单核边界: 本阶段只支持 coreNum == 1
-    if (gCfg.coreNum != 1u)
+    // 平台边界: coreNum 1..4; coreMask=0 自动取低 coreNum 位
+    if ((gCfg.coreNum < 1u) || (gCfg.coreNum > TRK_CORE_MAX))
     {
-        Trk_Log(TRK_LOG_ERR, "init: coreNum=%u 不支持, 本阶段只允许单核 (coreNum=1)", (u32_t)gCfg.coreNum);
+        Trk_Log(TRK_LOG_ERR, "init: coreNum=%u 超出 1..%u", (u32_t)gCfg.coreNum, TRK_CORE_MAX);
         return FALSE;
+    }
+    if (gCfg.coreMask == 0u)
+    {
+        gCfg.coreMask = (u16_t)((1u << gCfg.coreNum) - 1u);
     }
     // 模型后端: 只实现 native
     if (gCfg.modelBackend != TRK_MODEL_NATIVE)
@@ -176,8 +180,9 @@ u8_t Trk_Init(const Trk_Cfg_t* cfg)
     memset(&gTiming, 0, sizeof(gTiming));
     Trk_UpdateInit(&gPrm);
     gInited = 1u;
-    Trk_Log(TRK_LOG_INFO, "init: 单核流水线就绪, maxTrks=%u, scoreThres=%g, matchThresh=%g",
-            (u32_t)gCfg.maxTrks, (double)gCfg.scoreThres, (double)gCfg.matchThresh);
+    Trk_Log(TRK_LOG_INFO, "init: 流水线就绪 coreNum=%u coreMask=0x%x, maxTrks=%u, scoreThres=%g, matchThresh=%g",
+            (u32_t)gCfg.coreNum, (u32_t)gCfg.coreMask, (u32_t)gCfg.maxTrks, (double)gCfg.scoreThres,
+            (double)gCfg.matchThresh);
     return TRUE;
 }
 
@@ -311,5 +316,5 @@ void Trk_Deinit(void)
 
 const char* Trk_Version(void)
 {
-    return "tracker-c single-core v0.1";
+    return "tracker-c v0.2 (coreNum 1..4)";
 }

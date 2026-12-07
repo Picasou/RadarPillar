@@ -130,7 +130,7 @@ void Trk_CfgDefault(Trk_Cfg_t* cfg)
     cfg->pointCloudRange[4] = 20.f;
     cfg->pointCloudRange[5] = 10.f;
     cfg->coreNum = 1u;
-    cfg->coreMask = 0x1u;
+    cfg->coreMask = 0u;   // 0 = 自动取低 coreNum 位
     cfg->outputEnable = 1u;
     memcpy(cfg->outputSuffix, "00002", 6u);
     cfg->logEnable = 0u;

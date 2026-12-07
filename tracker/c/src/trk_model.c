@@ -1,7 +1,8 @@
 #include "trk_internal.h"
 #include <stdlib.h>
 
-// 模型后端 (native): 模型包 → nn_com 上下文 → 单帧整网推理 (31 op, 单核顺序执行, 不建线程)
+// 模型后端 (native): 模型包 → nn_com 上下文 → 单帧整网推理
+// coreNum == 1: nnc_net_run 原路径 (单核顺序, 不建线程); coreNum > 1: Trk_SchedRun 多核调度
 // buf 编号/容量与 nn_com verify/nnc_net_plan.h 的 NET_BUF_* / NET_CAP_* 保持一致
 
 /*____________________ macros _________________________*/
@@ -36,6 +37,8 @@ static const u32_t mdlAttnWant[12] = {
 static NNC_ALIGNED Nnc_Ctx_t gMdlCtx;
 static Trk_ModelPack_t gMdlPack;
 static u8_t gMdlLoaded;
+static u32_t gMdlCoreNum = 1u;   // 1: 单核原路径; >1: 调度层
+static u32_t gMdlCoreMask;
 
 /*____________________ function _____________________*/
 // 段指针 + 越界校验
@@ -110,7 +113,10 @@ u8_t Trk_ModelOpen(const char* dir, const Trk_Cfg_t* cfg)
     const Trk_ModelPack_t* pk = &gMdlPack;
     u32_t i;
 
-    (void)cfg;
+    if (cfg == NULL)
+    {
+        return FALSE;
+    }
     Trk_ModelClose();
     if (Trk_ModelPackLoad(dir, &gMdlPack) == FALSE)
     {
@@ -261,9 +267,19 @@ u8_t Trk_ModelOpen(const char* dir, const Trk_Cfg_t* cfg)
         Trk_ModelClose();
         return FALSE;
     }
+    // 多核: 建线程池 (1 核不建, 走 nnc_net_run 原路径)
+    gMdlCoreNum = (cfg->coreNum > 1u) ? (u32_t)cfg->coreNum : 1u;
+    gMdlCoreMask = (u32_t)cfg->coreMask;
+    if ((gMdlCoreNum > 1u) && (Trk_PlatInit(gMdlCoreNum, gMdlCoreMask) == FALSE))
+    {
+        Trk_Log(TRK_LOG_ERR, "model: 线程池初始化失败 (coreNum=%u, mask=0x%x)", gMdlCoreNum,
+                gMdlCoreMask);
+        Trk_ModelClose();
+        return FALSE;
+    }
     gMdlLoaded = 1u;
-    Trk_Log(TRK_LOG_INFO, "model: %u op / %u 层 / %u 段, 权重 %u B", pk->nOps, pk->nLayers, pk->nSegs,
-            pk->weightsBytes);
+    Trk_Log(TRK_LOG_INFO, "model: %u op / %u 层 / %u 段, 权重 %u B, coreNum=%u", pk->nOps,
+            pk->nLayers, pk->nSegs, pk->weightsBytes, gMdlCoreNum);
     return TRUE;
 }
 
@@ -288,10 +304,22 @@ u32_t Trk_ModelRun(const f32_t* pts6, u32_t n, Nnc_Det_t* dets, u32_t cap)
     gMdlCtx.buf[MDL_BUF_PTS].h = n;
     gMdlCtx.buf[MDL_BUF_PTS].w = TRK_PTS_FEAT;
     gMdlCtx.buf[MDL_BUF_PTS].cap = n * TRK_PTS_FEAT;
-    if (nnc_net_run(&gMdlCtx) == FALSE)
     {
-        Trk_Log(TRK_LOG_INFO, "model: 本帧推理失败 (state=%d), 无检测", (int)gMdlCtx.state);
-        return 0u;
+        u8_t ok;
+
+        if (gMdlCoreNum > 1u)
+        {
+            ok = Trk_SchedRun(&gMdlCtx, gMdlCoreNum, gMdlCoreMask);
+        }
+        else
+        {
+            ok = nnc_net_run(&gMdlCtx);
+        }
+        if (ok == FALSE)
+        {
+            Trk_Log(TRK_LOG_INFO, "model: 本帧推理失败 (state=%d), 无检测", (int)gMdlCtx.state);
+            return 0u;
+        }
     }
     if (gMdlCtx.detNum > cap)
     {
@@ -308,6 +336,10 @@ void Trk_ModelClose(void)
 {
     u32_t i;
 
+    Trk_PlatDeinit();
+    Trk_SchedDeinit();
+    gMdlCoreNum = 1u;
+    gMdlCoreMask = 0u;
     for (i = 1u; i < NNC_NUM_BUF; i++)
     {
         // 释放后必须置 NULL: Close 会被 Init/Deinit/Open 重复调用, 悬空指针会导致 double free

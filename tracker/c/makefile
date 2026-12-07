@@ -28,7 +28,7 @@ $(error 不支持的 ARCH=$(ARCH), 只接受 x86_64 或 aarch64)
 endif
 
 WARN        = -Wall -Wextra -Werror=sign-compare -Werror=old-style-declaration
-BASE_CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L $(WARN) $(ARCH_CFLAGS) -I./inc -I../nn_com/include
+BASE_CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L -pthread $(WARN) $(ARCH_CFLAGS) -I./inc -I../nn_com/include
 
 ###################################################################################
 # 产物与依赖
@@ -49,6 +49,8 @@ TRK_SOURCES = \
     src/trk_util.c \
     src/trk_cfg.c \
     src/trk_model_pack.c \
+    src/trk_platform.c \
+    src/trk_sched.c \
     src/trk_replay.c \
     src/trk_feature.c \
     src/trk_model.c \
@@ -86,18 +88,18 @@ $(TRK_LIB): $(TRK_OBJECTS)
 $(TRK_MAIN): $(OBJ_DIR)/src/trk_main.o $(TRK_LIB) $(NNC_LIB)
 	@mkdir -p $(dir $@)
 	@echo '[trk $(ARCH)] link $(notdir $@)'
-	@$(CC) $(ARCH_LDFLAGS) $(OBJ_DIR)/src/trk_main.o $(TRK_LIB) $(NNC_LIB) -o $@ -lm
+	@$(CC) $(ARCH_LDFLAGS) $(OBJ_DIR)/src/trk_main.o $(TRK_LIB) $(NNC_LIB) -o $@ -lm -pthread
 
 $(TRK_TEST): $(OBJ_DIR)/test/trk_contract_test.o $(TRK_LIB)
 	@mkdir -p $(dir $@)
 	@echo '[trk $(ARCH)] link $(notdir $@)'
-	@$(CC) $(ARCH_LDFLAGS) $(OBJ_DIR)/test/trk_contract_test.o $(TRK_LIB) -o $@ -lm
+	@$(CC) $(ARCH_LDFLAGS) $(OBJ_DIR)/test/trk_contract_test.o $(TRK_LIB) -o $@ -lm -pthread
 
 # API 边界测试: 单核约束 / 后端白名单 / 空指针 (需真实模型包)
 $(TRK_APITST): $(OBJ_DIR)/test/trk_api_test.o $(TRK_LIB) $(NNC_LIB)
 	@mkdir -p $(dir $@)
 	@echo '[trk $(ARCH)] link $(notdir $@)'
-	@$(CC) $(ARCH_LDFLAGS) $(OBJ_DIR)/test/trk_api_test.o $(TRK_LIB) $(NNC_LIB) -o $@ -lm
+	@$(CC) $(ARCH_LDFLAGS) $(OBJ_DIR)/test/trk_api_test.o $(TRK_LIB) $(NNC_LIB) -o $@ -lm -pthread
 
 ###################################################################################
 # 运行

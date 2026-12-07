@@ -23,8 +23,8 @@ typedef struct {
     u8_t filterType;
     u16_t maxTrks;
     f32_t pointCloudRange[6];
-    u16_t coreNum;                       /* 本阶段必须为 1 */
-    u16_t coreMask;                      /* 预留 */
+    u16_t coreNum;                       /* 1..4: 1 单核原路径, >1 多核调度 */
+    u16_t coreMask;                      /* 允许的核位图, 0 = 自动取低 coreNum 位 */
     u8_t outputEnable;
     char outputSuffix[8];                /* 默认 "00002" */
     u8_t logEnable;

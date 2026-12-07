@@ -88,9 +88,9 @@ int main(int argc, char** argv)
     {
         snprintf(cfg.inputPath, TRK_PATH_MAX, "%s", seq);
     }
-    if (cfg.coreNum != 1u)
+    if ((cfg.coreNum < 1u) || (cfg.coreNum > 4u))
     {
-        fprintf(stderr, "[main] coreNum=%u 不支持, 本阶段只允许单核\n", (u32_t)cfg.coreNum);
+        fprintf(stderr, "[main] coreNum=%u 超出 1..4\n", (u32_t)cfg.coreNum);
         return 3;
     }
     if (Trk_ReplayOpen(cfg.inputPath, &cfg, &vds) == FALSE)

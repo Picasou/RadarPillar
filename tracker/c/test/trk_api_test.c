@@ -25,17 +25,21 @@ int main(int argc, char** argv)
 
     printf("[api] version: %s\n", Trk_Version());
 
-    // ---- coreNum 约束: 只有 1 允许 ----
+    // ---- coreNum 约束: 1..4 允许, 0/5 拒绝 ----
     Trk_CfgDefault(&cfg);
     check(Trk_Init(&cfg) == FALSE, "默认 cfg 的 modelDir 为空, 应失败 (不崩溃)");
     Trk_CfgDefault(&cfg);
     snprintf(cfg.modelDir, TRK_PATH_MAX, "%s", modelDir);
     cfg.coreNum = 2u;
-    check(Trk_Init(&cfg) == FALSE, "coreNum=2 必须 Init 失败");
+    check(Trk_Init(&cfg) == TRUE, "coreNum=2 应成功 (coreMask 自动)");
+    Trk_Deinit();
     cfg.coreNum = 4u;
-    check(Trk_Init(&cfg) == FALSE, "coreNum=4 必须 Init 失败");
+    check(Trk_Init(&cfg) == TRUE, "coreNum=4 应成功 (coreMask 自动)");
+    Trk_Deinit();
     cfg.coreNum = 0u;
     check(Trk_Init(&cfg) == FALSE, "coreNum=0 必须 Init 失败");
+    cfg.coreNum = 5u;
+    check(Trk_Init(&cfg) == FALSE, "coreNum=5 必须 Init 失败");
     cfg.coreNum = 1u;
     check(Trk_Init(&cfg) == TRUE, "coreNum=1 应成功");
     Trk_Deinit();
