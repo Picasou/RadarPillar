@@ -31,7 +31,9 @@ typedef enum
     NNC_OP_SPARSE_BUILD,
     NNC_OP_SPARSE_SUBM,
     NNC_OP_SPARSE_STRIDED,
-    NNC_OP_SPARSE_TO_DENSE
+    NNC_OP_SPARSE_TO_DENSE,
+    NNC_OP_SPARSE_FROM_DENSE,
+    NNC_OP_DECODE_NMS_ELLIPSE
 } Nnc_OpId_t;
 
 /*____________________ struct _________________________*/
@@ -41,6 +43,7 @@ typedef struct
     u32_t c;
     u32_t h;
     u32_t w;
+    u32_t cap;      // data 的元素容量; net_run 回写形状前据此校验, 直调算子时不读
 } Nnc_Tensor_t;
 
 typedef struct
@@ -80,6 +83,22 @@ typedef struct
     const f32_t* wgt;    // (cout,cin,k,k), BN 已折叠
     const f32_t* bias;   // cout
 } Nnc_SparseConvParam_t;
+
+// 稀疏调度的参数块: 一块同时描述规则表与卷积, net_run 按 op 取用对应字段
+typedef struct
+{
+    u32_t cin;
+    u32_t cout;
+    u32_t h;          // 输入画布高 (grid)
+    u32_t w;          // 输入画布宽
+    u32_t k;          // 只支持 3
+    u32_t s;          // 1 (SubM) 或 2
+    u32_t pad;        // 稀疏路线固定 1
+    u8_t relu;
+    u8_t subm;        // 1: SubM; 0: stride 2
+    const f32_t* wgt;     // (cout,cin,k,k), BN 已折叠; build 不用
+    const f32_t* bias;    // cout; build 不用
+} Nnc_SparseParam_t;
 
 typedef struct
 {
@@ -139,6 +158,17 @@ typedef struct
     u32_t postMax;
 } Nnc_DecodeParam_t;
 
+// velocity_ellipse NMS: 前段与 circle 相同, 抑制判据换成沿胜者速度方向的椭圆
+typedef struct
+{
+    Nnc_DecodeParam_t base;   // hm/h/w/scoreThres/步长/范围
+    f32_t ellThres;           // 归一化马氏距离平方门限 ( thresh )
+    f32_t ellLen;             // 椭圆长轴全长, 半轴 = ellLen/2
+    f32_t ellWid;             // 椭圆短轴全长, 半轴 = ellWid/2
+    f32_t minSpeed;           // 低于此速度回退圆形
+    f32_t fallbackR;          // 回退圆半径
+} Nnc_EllipseParam_t;
+
 typedef struct
 {
     s32_t y;
@@ -180,6 +210,8 @@ typedef struct
     Nnc_VfeParam_t vfe[NNC_MAX_VFE_PARAM];
     Nnc_AttnParam_t attn[NNC_MAX_ATTN_PARAM];
     Nnc_DecodeParam_t dec[NNC_MAX_DEC_PARAM];
+    Nnc_EllipseParam_t ell[NNC_MAX_ELL_PARAM];
+    Nnc_SparseParam_t sparse[NNC_MAX_SPARSE_PARAM];
 } Nnc_Params_t;
 
 typedef struct
@@ -207,6 +239,16 @@ typedef struct
     Nnc_Cand_t cand[NNC_MAX_CANDS] NNC_ALIGNED;
     u16_t sparseMapIn[NNC_SPARSE_CELL_MAX] NNC_ALIGNED;    // 格 → 输入行号+1 / 排序行号+1
     u16_t sparseMapOut[NNC_SPARSE_CELL_MAX] NNC_ALIGNED;   // 格 → 输出行号+1
+    /* 稀疏调度层间缓冲: 坐标双缓冲交替 (strided 边算边读入坐标, 入/出不能同块) */
+    Nnc_Tensor_t sparseCoord[2] NNC_ALIGNED;   // [sel] = 当前层输入坐标, [sel^1] = 输出坐标
+    u16_t sparseCoordBuf[2][NNC_SPARSE_ROWS_MAX * 2u] NNC_ALIGNED;
+    u32_t sparseNumPerLoc[9] NNC_ALIGNED;
+    u32_t sparsePair[NNC_SPARSE_PAIR_MAX * 2u] NNC_ALIGNED;
+    u32_t sparsePairOff[10] NNC_ALIGNED;
+    u8_t sparseSel;          // 0/1: 当前层坐标输出缓冲选择, 每个稀疏层后翻转
+    u8_t sparseHasCoord;     // 1: sparseCoordBuf[sel^1] 内有可继承的前序层坐标
+    u32_t sparseNum;         // 可继承的前序层行数, 继承时须与特征行数一致
+    u8_t suppressed[NNC_MAX_CANDS] NNC_ALIGNED;  // NMS 抑制标记, 移出栈避免 4 KB 栈占用
 } Nnc_Ctx_t;
 
 /*____________________ interface ______________________*/
@@ -258,6 +300,9 @@ u32_t nnc_conv_out_size(u32_t in, u32_t k, u32_t s, u32_t pad);
 
 // nnc_decode_nms.c
 u8_t nnc_cand_before(const Nnc_Cand_t* a, const Nnc_Cand_t* b);
+
+// nnc_decode_nms_ellipse.c
+u8_t nnc_cand_before_ell(const Nnc_Cand_t* a, const Nnc_Cand_t* b);
 
 // nnc_sparse_build.c, 格映射与 kernel offset 定位
 u8_t nnc_sparse_map_fill(const u16_t* coords, u32_t num, u32_t h, u32_t w, u16_t* map);

@@ -30,12 +30,13 @@ u8_t nnc_decode_nms(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* logits, const Nnc_Decode
     u32_t i;
     u32_t j;
     u32_t gap;
-    u8_t suppressed[NNC_MAX_CANDS];
+    u8_t* suppressed;
 
     if ((ctx == NULL) || (logits == NULL) || (p == NULL) || (dets == NULL) || (detNum == NULL))
     {
         return FALSE;
     }
+    suppressed = ctx->suppressed;   // NMS 抑制标记在 ctx 内, 使用前按 n 清零
     if ((logits->data == NULL) || (p->h == 0u) || (p->w == 0u) || (p->hm != 1u))
     {
         return FALSE;

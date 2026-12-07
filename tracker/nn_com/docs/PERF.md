@@ -56,6 +56,47 @@ ref 是纯标量实现，上表是**正确性基线**，不是优化目标。NEO
 - `make ARCH=aarch64 scan`：`sdot|udot|fadd.8h|fmul.8h|fmla.8h|fcmla|fjcvtz|paciasp|bti` 零命中
 - 两架构 clean build 零警告（`-Wall -Wextra -Werror=sign-compare -Werror=old-style-declaration`）
 
+## 第 4 步：资源占用与栈（2026-12-07，编译期/静态测量）
+
+> 本节是**静态占用**，与性能无关；A53 的耗时仍要上板测。数字由 `nnc_net_test` 的 audit 节与 `-fstack-usage` 得出。
+
+### `sizeof(Nnc_Ctx_t)` = 1,786,048 B（1.70 MiB）
+
+| 区 | 字节 | 占比 | 说明 |
+|---|---:|---:|---|
+| attn 工作区 | 668.0 KiB | 38.3% | `attnQkv[1024×96]` + `attnKt[32×1024]` + `attnVp[1024×32]` + `attnRow` + `attnWt`；随 `NNC_ATTN_MAX_M` 线性 |
+| im2col + convOut | 464.0 KiB | 26.6% | `im2col[64×1728]`（最大层 cin×k×k=1728）+ `convOut[128×64]` |
+| 稀疏规则表 | 217.8 KiB | 12.5% | `sparsePair[9×3096×2]` u32 + `sparsePairOff` + `sparseNumPerLoc` |
+| pillar | 133.0 KiB | 7.6% | 3096 × `Nnc_Pillar_t`（44 B） |
+| det + cand | 96.8 KiB | 5.5% | 候选 4096 × 24 B |
+| cellToPillar + sparseMap | 125.0 KiB | 7.1% | 16000 × (s32 + u16 + u16) |
+| 稀疏坐标双缓冲 | 24.2 KiB | 1.4% | `sparseCoordBuf[2][3096×2]` u16 |
+| 其余（param / ops / buf / vfe / suppressed） | ~15 KiB | 0.9% | |
+
+**整网 buf（不在 ctx 内，调用方提供）**：16 个 buf 共 **13,404,288 B = 12.8 MiB**（f32），
+其中 concat 出口 `(192,40,100)` 768 K 元素占最大头，分配表见 `LAYOUT.md` §8.1。
+
+**对 SRAM 规划的影响**：ctx 1.70 MiB 已接近"< 1.9 MiB"的上限，再加 12.8 MiB 的 buf 装不下——
+上板时 ctx 可留 SRAM、整网 buf 必须放 DDR，或把 buf 按阶段分块流式复用（concat/deblock 段）。
+ctx 内最值得压的是 attn 工作区：它由 `NNC_ATTN_MAX_M=1024` 决定，若按真实最大柱数 409 配置
+（`-DNNC_ATTN_MAX_M=512`）可降到约 323 KiB（按 `M×161 + 6144` 元素算），ctx 降到约 1.37 MiB。
+稀疏规则表 218 KiB 只在用 `NNC_OP_SPARSE_BUILD` 时需要；目标模型是稠密 backbone，若确认不用稀疏链可裁掉。
+
+### 栈（`-fstack-usage`，库内无递归）
+
+| 函数 | x86_64 | aarch64 | 说明 |
+|---|---:|---:|---|
+| `nnc_attention_ref` | 1024 B | 1088 B | 5 个 32 元素局部数组；**A53 实际走 NEON 版** |
+| `nnc_attention_neon` | — | 592 B | A53 真实路径 |
+| `nnc_vfe_ref` | 288 B | 208 B | `vmax[32]` + `feat[12]` |
+| `nnc_sparse_conv_ref` | 256 B (dynamic,bounded) | 240 B | 无 alloca；x86 gcc 对 switch 块作用域变量的标注，上界 256 |
+| `nnc_net_run` | 256 B (dynamic,bounded) | 208 B | 同上 |
+| `nnc_conv2d_ref` / `_neon` | 224 B | 208 / 224 B | |
+| `nnc_decode_nms` / `_ellipse` | 144 B | 144 B | `suppressed[4096]` 已移入 ctx（原先每帧 4 KiB+ 栈） |
+
+最深调用链 `nnc_net_run → nnc_attention → nnc_gemm`，**栈峰值 < 1.4 KiB（x86）/ < 0.9 KiB（aarch64）**。
+`Nnc_Ctx_t` 本身须由调用方 `static` 分配，不要放在栈上。
+
 ## A53 上板判据（待填实测）
 
 - 单核 FP32 理论上界：4 MAC/cycle × 1.2 GHz = **9.6 GFLOPS**（待板上微基准确认）
@@ -68,3 +109,4 @@ ref 是纯标量实现，上表是**正确性基线**，不是优化目标。NEO
 - A53 无 SDOT/UDOT：INT8 只省内存和带宽，不省算力
 - 软件 CFAR 占 CORE2/CORE3，推理默认只有 CORE0/CORE1
 - 模型可用 SRAM 按 < 1.9 MiB 规划；concat 层 INT8 下 3000 KiB 已超过全部 2452 KiB，上板必须分块
+- FP32 整网实测静态占用：`Nnc_Ctx_t` 1.70 MiB + buf 12.8 MiB（见上"第 4 步"），buf 必须放 DDR

@@ -1,0 +1,108 @@
+# nn_com 整网权重包 (msrv2_pp64_ch2d_veltrunk_gt548_normal, BN 已折叠)
+dtype f32
+seg vfe_w 0 384
+seg vfe_b 384 32
+seg attn_wqkv 416 3072
+seg attn_bqkv 3488 96
+seg attn_wout 3584 1024
+seg attn_bout 4608 32
+seg attn_ln1w 4640 32
+seg attn_ln1b 4672 32
+seg attn_wff1 4704 1024
+seg attn_bff1 5728 32
+seg attn_wff2 5760 1024
+seg attn_bff2 6784 32
+seg attn_ln2w 6816 32
+seg attn_ln2b 6848 32
+seg blk0_l0_w 6880 18432
+seg blk0_l0_b 25312 64
+seg blk0_l1_w 25376 36864
+seg blk0_l1_b 62240 64
+seg blk0_l2_w 62304 36864
+seg blk0_l2_b 99168 64
+seg blk0_l3_w 99232 36864
+seg blk0_l3_b 136096 64
+seg blk1_l0_w 136160 36864
+seg blk1_l0_b 173024 64
+seg blk1_l1_w 173088 36864
+seg blk1_l1_b 209952 64
+seg blk1_l2_w 210016 36864
+seg blk1_l2_b 246880 64
+seg blk1_l3_w 246944 36864
+seg blk1_l3_b 283808 64
+seg blk1_l4_w 283872 36864
+seg blk1_l4_b 320736 64
+seg blk1_l5_w 320800 36864
+seg blk1_l5_b 357664 64
+seg blk2_l0_w 357728 36864
+seg blk2_l0_b 394592 64
+seg blk2_l1_w 394656 36864
+seg blk2_l1_b 431520 64
+seg blk2_l2_w 431584 36864
+seg blk2_l2_b 468448 64
+seg blk2_l3_w 468512 36864
+seg blk2_l3_b 505376 64
+seg blk2_l4_w 505440 36864
+seg blk2_l4_b 542304 64
+seg blk2_l5_w 542368 36864
+seg blk2_l5_b 579232 64
+seg head_shared_w 579296 110592
+seg head_shared_b 689888 64
+seg head_trunk_w 689952 36864
+seg head_trunk_b 726816 64
+seg head_hm_w 726880 64
+seg head_hm_b 726944 1
+seg head_reg_w 726945 128
+seg head_reg_b 727073 2
+seg head_vel_w 727075 128
+seg head_vel_b 727203 2
+seg deblock0_w 727205 4096
+seg deblock0_b 731301 64
+seg deblock1_w 731365 16384
+seg deblock1_b 747749 64
+seg deblock2_w 747813 65536
+seg deblock2_b 813349 64
+# layer <name> <kind> <k> <s> <prepad> <pad> <relu> <cin> <cout> <hin> <win>
+layer blk0_l0 conv2d 3 2 1 0 1 32 64 0 0
+layer blk0_l1 conv2d 3 1 0 1 1 64 64 0 0
+layer blk0_l2 conv2d 3 1 0 1 1 64 64 0 0
+layer blk0_l3 conv2d 3 1 0 1 1 64 64 0 0
+layer blk1_l0 conv2d 3 2 1 0 1 64 64 0 0
+layer blk1_l1 conv2d 3 1 0 1 1 64 64 0 0
+layer blk1_l2 conv2d 3 1 0 1 1 64 64 0 0
+layer blk1_l3 conv2d 3 1 0 1 1 64 64 0 0
+layer blk1_l4 conv2d 3 1 0 1 1 64 64 0 0
+layer blk1_l5 conv2d 3 1 0 1 1 64 64 0 0
+layer blk2_l0 conv2d 3 2 1 0 1 64 64 0 0
+layer blk2_l1 conv2d 3 1 0 1 1 64 64 0 0
+layer blk2_l2 conv2d 3 1 0 1 1 64 64 0 0
+layer blk2_l3 conv2d 3 1 0 1 1 64 64 0 0
+layer blk2_l4 conv2d 3 1 0 1 1 64 64 0 0
+layer blk2_l5 conv2d 3 1 0 1 1 64 64 0 0
+layer head_shared conv2d 3 1 0 1 1 192 64 0 0
+layer head_trunk conv2d 3 1 0 1 1 64 64 0 0
+layer head_hm conv2d 1 1 0 0 0 64 1 0 0
+layer head_reg conv2d 1 1 0 0 0 64 2 0 0
+layer head_vel conv2d 1 1 0 0 0 64 2 0 0
+layer deblock0 conv2d 1 1 0 0 1 64 64 0 0
+layer deblock1 convtranspose2d 2 2 0 0 1 64 64 0 0
+layer deblock2 convtranspose2d 4 4 0 0 1 64 64 0 0
+vfe_cin 12
+vfe_cout 32
+attn_d 32
+attn_f 32
+attn_ln_eps 1e-05
+dec_hm 1
+dec_score_thres 0.2
+dec_post_max 40
+dec_x_step 2
+dec_y_step 1
+dec_x_min 0
+dec_y_min -20
+dec_limit_min 0 -20
+dec_limit_max 200 20
+ell_thresh 1.5
+ell_len 5
+ell_wid 2
+ell_min_speed 0.5
+ell_fallback_r 1

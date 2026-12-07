@@ -53,6 +53,13 @@ extern "C"
 /* 稀疏算子: 格映射工作区上限与空标记 */
 #define NNC_SPARSE_CELL_MAX     (NNC_GRID_Y * NNC_GRID_X)
 #define NNC_SPARSE_EMPTY        (0xFFFFu)
+/* 稀疏张量行数上限: pillarize 最多 NNC_MAX_PILLARS 行, stride-2 每行最多映射到 1 个输出格,
+ * 且输出活跃格数不会超过输入格数, 故各稀疏层行数均 <= NNC_MAX_PILLARS */
+#define NNC_SPARSE_ROWS_MAX     (NNC_MAX_PILLARS)
+/* 规则表 pair 数上限: subm 每个 kv 最多 num 对; strided 每个输入格 9 个 offset 各至多 1 对 */
+#define NNC_SPARSE_PAIR_MAX     (9u * NNC_SPARSE_ROWS_MAX)
+/* 稀疏特征通道上限: 与稠密 backbone 同为 64, conv 权重重排区 (cout*cin) 须装得下 im2col */
+#define NNC_SPARSE_C_MAX        (64u)
 
 /* decode (classless vel trunk, 无尺寸/朝向) */
 #define NNC_DEC_HM              (1u)
@@ -67,6 +74,12 @@ extern "C"
 #define NNC_NMS_POST_MAX        (40u)
 #define NNC_MAX_DETS            (40u)
 #define NNC_MAX_CANDS           (4096u)
+/* velocity_ellipse NMS (msrv2_pp64_ch2d_veltrunk_gt548_normal.yaml): 长轴沿胜者速度方向 */
+#define NNC_ELLIPSE_THRESH      (1.5f)
+#define NNC_ELLIPSE_LENGTH      (5.f)
+#define NNC_ELLIPSE_WIDTH       (2.f)
+#define NNC_ELLIPSE_MIN_SPEED   (0.5f)
+#define NNC_ELLIPSE_FALLBACK_R  (1.f)
 
 /* 工作区容量 */
 #ifndef NNC_ATTN_MAX_M
@@ -83,6 +96,8 @@ extern "C"
 #define NNC_MAX_VFE_PARAM       (4u)
 #define NNC_MAX_ATTN_PARAM      (4u)
 #define NNC_MAX_DEC_PARAM       (4u)
+#define NNC_MAX_ELL_PARAM       (4u)
+#define NNC_MAX_SPARSE_PARAM    (32u)
 #define NNC_BUF_NONE            (0xFFFFu)
 
 /* 对齐: 进入 NEON 的缓冲一率 64 B */
