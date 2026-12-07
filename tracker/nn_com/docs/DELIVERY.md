@@ -116,4 +116,5 @@ docs/      API.md  LAYOUT.md  HOWTO_ADD_OP.md  PERF.md  DELIVERY.md
 - 稀疏 golden 覆盖有限：`sparse_chain` 只有 2 帧（00039549 / 00024955），`sparse_build` 只有前 8 帧。
 - `DEFAULT_FRAMES` 里的 `expect`（pillar 数）是旧扫描值，与训练 root 不符，导出时打 `[warn]`；测试帧本身已用 dataloader 逐张量断言，以实际值为准。
 - stride-2 的 `out_indices` 行序由 golden 覆盖（C 侧输出与之逐位相等），未在导出脚本里单独写断言。
-- golden 的 `*.bin` 被 `.gitignore` 忽略，新工作树须重导或从已有工作树硬链接，否则 `nnc_test` 全部 SKIP。
+- golden 的 `*.bin` 被 `.gitignore` 忽略，新工作树须重导或从已有工作树硬链接，否则 `nnc_test` 全部 SKIP、
+  `nnc_net_test` 对缺失用例逐条记 SKIP 并以非零码退出（不崩溃），`make check` 判失败。

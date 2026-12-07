@@ -150,6 +150,25 @@ static u8_t net_ellipse_case(Nnc_Ctx_t* ctx, const char* prefix, double* maxAbs,
 }
 
 /*____________________ interface ______________________*/
+// 单个用例的 3 个文件 (meta / in / out) 是否齐全; 齐全返回 NULL, 否则返回首个缺失的后缀 (静态串)
+static const char* net_ellipse_files_missing(const char* prefix)
+{
+    static const char* const suffix[3] = {".meta", ".in.bin", ".out.bin"};
+    u32_t j;
+
+    for (j = 0u; j < 3u; j++)
+    {
+        char path[520];   // prefix 上限 512 + 最长后缀 8, 留余量防格式截断告警
+
+        snprintf(path, sizeof(path), "%s%s", prefix, suffix[j]);
+        if (net_files_missing(1, path) != FALSE)
+        {
+            return suffix[j];
+        }
+    }
+    return NULL;
+}
+
 u32_t net_test_ellipse(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
 {
     FILE* fp = fopen("verify/cases_ellipse.txt", "r");
@@ -166,6 +185,7 @@ u32_t net_test_ellipse(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         char op[32];
         char field[400];
         char prefix[512];
+        const char* miss;
         double maxAbs = 0.0;
         u32_t gotN = 0u;
         u32_t refN = 0u;
@@ -181,6 +201,13 @@ u32_t net_test_ellipse(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         }
         // 清单一行 "op <prefix>", prefix 相对仓库根 (golden/decode_nms_ellipse/<case>)
         snprintf(prefix, sizeof(prefix), "%s", field);
+        // 读取前先查存在性: 文件缺失记 SKIP 并继续后续用例, 不进入读取与对拍
+        miss = net_ellipse_files_missing(prefix);
+        if (miss != NULL)
+        {
+            net_skip(sum, "ellipse", field, "golden 缺失: %s%s", prefix, miss);
+            continue;
+        }
         ok = net_ellipse_case(ctx, prefix, &maxAbs, &gotN, &refN);
         if (ok != FALSE)
         {

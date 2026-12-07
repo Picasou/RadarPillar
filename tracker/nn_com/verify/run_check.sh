@@ -3,6 +3,7 @@
 # nn_com 一条命令全量验证 (make check)
 #   双架构净构建(零警告) → 301 对拍 → NEON vs ref → 指令扫描 → 无动态内存 → 整网对拍
 # 任一步失败立即非零退出. aarch64 经 qemu -cpu cortex-a53, 整网只跑前 NET_FRAMES_ARM 帧.
+# golden 的 *.bin 不入库: 新工作树未重导/硬链接时 nnc_test 全 SKIP、nnc_net_test 记 SKIP 并非零退出, 均判失败.
 ###################################################################################
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -69,12 +70,14 @@ step "x86_64: 301 用例对拍"
 golden x86_64 'PASS 301, FAIL 0, SKIP 0' '' || exit 1
 
 ###################################################################################
+# 整网汇总行形如 "# 汇总: 用例 N, PASS N, FAIL 0, SKIP 0"; 同时要求 FAIL 0 与 SKIP 0 并锚定行尾:
+# SKIP = golden 文件缺失, 不得当作通过 (宽松匹配 'FAIL 0' 会放过 "FAIL 0, SKIP 22")
 step "x86_64: 整网对拍 (全部帧)"
-if make ARCH=x86_64 runnet NET_FRAMES=0 2>&1 | tee /tmp/nnc_check_net_x86.log | grep -q 'FAIL 0'; then
+if make ARCH=x86_64 runnet NET_FRAMES=0 2>&1 | tee /tmp/nnc_check_net_x86.log | grep -q -E 'FAIL 0, SKIP 0$'; then
     grep '汇总' /tmp/nnc_check_net_x86.log
     ok "整网对拍 x86_64"
 else
-    grep 'FAIL' /tmp/nnc_check_net_x86.log | head -20
+    grep -E 'FAIL|SKIP' /tmp/nnc_check_net_x86.log | head -20
     bad "整网对拍 x86_64"
     exit 1
 fi
@@ -105,11 +108,11 @@ fi
 
 ###################################################################################
 step "aarch64: 整网对拍 (qemu, 前 ${NET_FRAMES_ARM} 帧; 其余各节全跑)"
-if make ARCH=aarch64 runnet "NET_FRAMES=${NET_FRAMES_ARM}" 2>&1 | tee /tmp/nnc_check_net_arm.log | grep -q 'FAIL 0'; then
+if make ARCH=aarch64 runnet "NET_FRAMES=${NET_FRAMES_ARM}" 2>&1 | tee /tmp/nnc_check_net_arm.log | grep -q -E 'FAIL 0, SKIP 0$'; then
     grep '汇总' /tmp/nnc_check_net_arm.log
     ok "整网对拍 aarch64"
 else
-    grep 'FAIL' /tmp/nnc_check_net_arm.log | head -20
+    grep -E 'FAIL|SKIP' /tmp/nnc_check_net_arm.log | head -20
     bad "整网对拍 aarch64"
     exit 1
 fi

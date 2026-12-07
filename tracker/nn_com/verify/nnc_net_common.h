@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 #include <math.h>
 
 #include "nnc.h"
@@ -32,6 +33,30 @@ typedef struct
 } Nnc_File_t;
 
 /*____________________ function _____________________*/
+// 用例文件存在性: 任一 path 打不开返回 TRUE (调用方据此 SKIP, 不得再解引用)
+static inline u8_t net_files_missing(int n, ...)
+{
+    va_list ap;
+    int i;
+    u8_t missing = FALSE;
+
+    va_start(ap, n);
+    for (i = 0; i < n; i++)
+    {
+        const char* path = va_arg(ap, const char*);
+        FILE* fp = fopen(path, "rb");
+
+        if (fp == NULL)
+        {
+            missing = TRUE;
+            break;
+        }
+        fclose(fp);
+    }
+    va_end(ap);
+    return missing;
+}
+
 static inline u8_t net_read_file(const char* path, Nnc_File_t* f)
 {
     FILE* fp = fopen(path, "rb");
@@ -77,6 +102,13 @@ static inline void net_free_file(Nnc_File_t* f)
     free(f->data);
     f->data = NULL;
     f->bytes = 0u;
+}
+
+// 已读文件是否至少 need 字节: 不足即视为 golden 损坏 (0 字节/截断), 调用方不得再按声明大小读 data
+// (文件存在但为空时 net_read_file 返回 TRUE, 下游若按 meta 声明的大小 memcpy/比较会读越界)
+static inline u8_t net_file_enough(const Nnc_File_t* f, size_t need)
+{
+    return ((f->data != NULL) && (f->bytes >= need)) ? TRUE : FALSE;
 }
 
 static inline void* net_alloc64(size_t bytes)

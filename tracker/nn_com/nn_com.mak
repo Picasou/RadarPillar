@@ -39,11 +39,15 @@ REF_CFLAGS  = -ffp-contract=off
 ###################################################################################
 # 产物目录
 ###################################################################################
-BUILD_DIR = ./build/$(ARCH)
-OBJ_DIR   = $(BUILD_DIR)/obj
-NNC_LIB   = $(BUILD_DIR)/libnnc.a
-NNC_TEST  = $(BUILD_DIR)/nnc_test
-NNC_BENCH = $(BUILD_DIR)/nnc_bench
+BUILD_DIR     = ./build/$(ARCH)
+OBJ_DIR       = $(BUILD_DIR)/obj
+NNC_LIB       = $(BUILD_DIR)/libnnc.a
+NNC_TEST      = $(BUILD_DIR)/nnc_test
+NNC_BENCH     = $(BUILD_DIR)/nnc_bench
+# 整网对拍程序: 必须在 nncom 的先决条件之前定义 (先决条件在读取该行时立即展开, 之后才定义则为空串)
+NNC_NET_TEST  = $(BUILD_DIR)/nnc_net_test
+NNC_NET_SRCS  = $(wildcard verify/nnc_net_*.c)
+NNC_NET_OBJS  = $(addprefix $(OBJ_DIR)/, $(NNC_NET_SRCS:.c=.o))
 
 ###################################################################################
 # 源文件
@@ -107,10 +111,6 @@ $(NNC_BENCH): $(OBJ_DIR)/verify/nnc_bench.o $(NNC_LIB)
 	@$(CC) $(ARCH_LDFLAGS) $(OBJ_DIR)/verify/nnc_bench.o $(NNC_LIB) -o $@ -lm
 
 # 第 4 步: ellipse 解码 + 稠密整网 + 稀疏链走表 + 调度/健壮性 + 资源审计
-NNC_NET_TEST = $(BUILD_DIR)/nnc_net_test
-NNC_NET_SRCS = $(wildcard verify/nnc_net_*.c)
-NNC_NET_OBJS = $(addprefix $(OBJ_DIR)/, $(NNC_NET_SRCS:.c=.o))
-
 $(NNC_NET_TEST): $(NNC_NET_OBJS) $(NNC_LIB)
 	@mkdir -p $(dir $@)
 	@echo '[nnc $(ARCH)] link $(notdir $@)'

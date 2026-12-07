@@ -181,4 +181,4 @@ audit      net_bufs_fit                       整网用到 buf 0..15 < NNC_NUM_B
 audit 整网 buf 外部内存(最坏)   13404288 B     13090.1 KiB  920.4%
 audit      net_buf_mem                        整网 16 个 buf 共需 13090.1 KiB (f32)  PASS
 audit      weights_bytes                      整网权重包 = conv/vfe/attn 折叠后 f32, 见 golden/net/weights.bin  PASS
-# 汇总: 用例 114, PASS 117, FAIL 0
+# 汇总: 用例 117, PASS 117, FAIL 0, SKIP 0

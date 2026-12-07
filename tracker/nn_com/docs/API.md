@@ -367,6 +367,9 @@ make check                    # 一条命令全量: 双架构净构建(零告警
 x86_64 净构建零告警、301/301/0 SKIP、整网 137/137；aarch64（qemu cortex-a53）净构建零告警、301/301、
 NEON vs ref 92/92、指令扫描零命中、无动态内存分配、整网 117/117。
 
+golden 的 `*.bin` 不入库。新工作树未重导/硬链接时：`nnc_test` 全部 SKIP（汇总 `SKIP N`），`nnc_net_test` 对缺失的用例
+逐条记 `SKIP` 并以非零码退出（不崩溃；汇总行带 `SKIP N`），`make check` 两步都判失败。汇总行须同时满足 `FAIL 0, SKIP 0`。
+
 **复跑整网对拍**（改了库代码后）：`cd tracker/nn_com && make check`。
 **重导 golden**（换了 ckpt 或数据）：`python tools/export/nnc_export_net.py --ckpt <best.pth>`
 （在仓库根目录执行，约 7 s；须先装好 pcdet 的编译产物与 spconv）。

@@ -80,6 +80,12 @@ static u8_t net_sp_load(const char* prefix, Nnc_SpCase_t* c)
     }
     c->cout = (u32_t)c->meta.val[r][1];
     c->numOut = (u32_t)c->meta.val[r][2];
+    // 形状须非负且不超测试 buf 容量: 负数转 u32 回绕、超容量的值让下方字节数乘法溢出, 都会使内容校验失效
+    if ((c->cin == 0u) || (c->cout == 0u) || (c->cin > SP_CAP_C) || (c->cout > SP_CAP_C) ||
+        (c->num > SP_CAP_ROWS) || (c->numOut > SP_CAP_ROWS))
+    {
+        return FALSE;
+    }
     r = net_meta_find(&c->meta, "k", 0u);
     if (r >= 0)
     {
@@ -112,6 +118,16 @@ static u8_t net_sp_load(const char* prefix, Nnc_SpCase_t* c)
         (net_sp_read(prefix, ".w.bin", &c->w) == FALSE) ||
         (net_sp_read(prefix, ".coords.bin", &c->coords) == FALSE) ||
         (net_sp_read(prefix, ".out_coords.bin", &c->outCoords) == FALSE))
+    {
+        net_sp_unload(c);
+        return FALSE;
+    }
+    // 内容校验: 各文件须够 meta 声明的大小, 否则下游按声明大小 memcpy/比较会读越界 (0 字节或截断的 golden)
+    if ((net_file_enough(&c->in, (size_t)c->num * c->cin * 4u) == FALSE) ||
+        (net_file_enough(&c->coords, (size_t)c->num * 4u) == FALSE) ||
+        (net_file_enough(&c->out, (size_t)c->numOut * c->cout * 4u) == FALSE) ||
+        (net_file_enough(&c->outCoords, (size_t)c->numOut * 4u) == FALSE) ||
+        (net_file_enough(&c->w, ((size_t)c->cout * c->cin * c->k * c->k) + ((size_t)c->cout * 4u)) == FALSE))
     {
         net_sp_unload(c);
         return FALSE;
@@ -306,6 +322,7 @@ static u8_t net_sp_chain_once(Nnc_Ctx_t* ctx, const Nnc_SpCase_t* c, double* max
 }
 
 // BUILD 走表 (旁路): 输出坐标 / numPerLoc / pairOff 对拍 sparse_build golden
+// 返回 TRUE=通过, FALSE=失配, 2=golden 文件缺失 (调用方记 SKIP)
 static u8_t net_sp_build_case(Nnc_Ctx_t* ctx, const char* prefix, u32_t* numOut, u32_t stride,
                               u32_t subm)
 {
@@ -315,16 +332,37 @@ static u8_t net_sp_build_case(Nnc_Ctx_t* ctx, const char* prefix, u32_t* numOut,
     Nnc_File_t po;
     Nnc_Meta_t m;
     char path[512];
+    char pIn[512];
+    char pOc[512];
+    char pNp[512];
+    char pPo[512];
     u32_t n = 0u;
     u32_t i;
     u8_t ok = TRUE;
 
+    // 读取前先查存在性; 4 个 Nnc_File_t 先清零, 保证任何提前返回时 net_free_file 都只 free 合法指针
+    memset(&in, 0, sizeof(in));
+    memset(&oc, 0, sizeof(oc));
+    memset(&np, 0, sizeof(np));
+    memset(&po, 0, sizeof(po));
     snprintf(path, sizeof(path), "%s.meta", prefix);
+    snprintf(pIn, sizeof(pIn), "%s.in.bin", prefix);
+    snprintf(pOc, sizeof(pOc), "%s.out_coords.bin", prefix);
+    snprintf(pNp, sizeof(pNp), "%s.num_per_loc.bin", prefix);
+    snprintf(pPo, sizeof(pPo), "%s.pair_off.bin", prefix);
+    if (net_files_missing(5, path, pIn, pOc, pNp, pPo) != FALSE)
+    {
+        return 2u;
+    }
     if ((net_meta_load(path, &m) == FALSE) || (net_sp_read(prefix, ".in.bin", &in) == FALSE) ||
         (net_sp_read(prefix, ".out_coords.bin", &oc) == FALSE) ||
         (net_sp_read(prefix, ".num_per_loc.bin", &np) == FALSE) ||
         (net_sp_read(prefix, ".pair_off.bin", &po) == FALSE))
     {
+        net_free_file(&in);
+        net_free_file(&oc);
+        net_free_file(&np);
+        net_free_file(&po);
         return FALSE;
     }
     {
@@ -334,6 +372,11 @@ static u8_t net_sp_build_case(Nnc_Ctx_t* ctx, const char* prefix, u32_t* numOut,
         {
             n = (u32_t)m.val[r][2];
         }
+    }
+    // 内容校验: 下游按 meta 的 n 读 in, 并固定读 num_per_loc[9] / pair_off[10]; 文件不够长即读越界
+    if ((net_file_enough(&in, (size_t)n * 8u) == FALSE) || (np.bytes < 36u) || (po.bytes < 40u))
+    {
+        ok = FALSE;
     }
     if (n > SP_CAP_ROWS)
     {
@@ -409,22 +452,49 @@ static u8_t net_sp_build_case(Nnc_Ctx_t* ctx, const char* prefix, u32_t* numOut,
 }
 
 // TO_DENSE / FROM_DENSE 走表: 合成 8ch 8x16 网格, 与 golden 逐位比 (纯拷贝算子)
+// 返回 TRUE=通过, FALSE=失配, 2=golden 文件缺失 (调用方记 SKIP)
 static u8_t net_sp_dense_case(Nnc_Ctx_t* ctx, int toDense)
 {
     const char* dir = (toDense != 0) ? "golden/sparse_to_dense/syn_grid" : "golden/sparse_from_dense/syn_grid";
     Nnc_File_t in;
     Nnc_File_t coords;
     Nnc_File_t out;
+    char pIn[512];
+    char pCo[512];
+    char pOut[512];
     double mx = 0.0;
     double ma = 0.0;
     size_t nb = 0u;
     u32_t n = (toDense != 0) ? 6u : 5u;   // 两个 golden 的坐标数
     u8_t ok;
 
+    // 读取前先查存在性; 3 个 Nnc_File_t 先清零, 任何提前返回都只 free 合法指针
+    memset(&in, 0, sizeof(in));
+    memset(&coords, 0, sizeof(coords));
+    memset(&out, 0, sizeof(out));
+    snprintf(pIn, sizeof(pIn), "%s.in.bin", dir);
+    snprintf(pCo, sizeof(pCo), "%s.coords.bin", dir);
+    snprintf(pOut, sizeof(pOut), "%s.out.bin", dir);
+    if (net_files_missing(3, pIn, pCo, pOut) != FALSE)
+    {
+        return 2u;
+    }
     if ((net_sp_read(dir, ".in.bin", &in) == FALSE) ||
         (net_sp_read(dir, ".coords.bin", &coords) == FALSE) ||
         (net_sp_read(dir, ".out.bin", &out) == FALSE))
     {
+        net_free_file(&in);
+        net_free_file(&coords);
+        net_free_file(&out);
+        return FALSE;
+    }
+    // 内容校验: 坐标按 n 行读; 输入/输出须是 f32 整数倍 (0 字节或截断的 golden 不进入对拍)
+    if ((net_file_enough(&coords, (size_t)n * 4u) == FALSE) || ((in.bytes % 4u) != 0u) ||
+        ((out.bytes % 4u) != 0u))
+    {
+        net_free_file(&in);
+        net_free_file(&coords);
+        net_free_file(&out);
         return FALSE;
     }
     nnc_init(ctx);
@@ -483,13 +553,42 @@ static u8_t net_sp_dense_case(Nnc_Ctx_t* ctx, int toDense)
     return ok;
 }
 
+/*____________________ data _________________________*/
+// sparse_chain 走表用例: 4 层 (l0 strided, l1..l3 subm), 同一真实帧 real_00039549 的 blk0
+static const char* const spChainNames[4] = {"real_00039549_blk0_l0", "real_00039549_blk0_l1",
+                                            "real_00039549_blk0_l2", "real_00039549_blk0_l3"};
+
+/*____________________ function _____________________*/
+// sparse_chain 的 4 层用例是否齐全 (每层 6 个文件); 齐全返回 FALSE, 否则把首个缺失路径写进 missing
+static u8_t sp_chain_files_missing(char* missing, size_t cap)
+{
+    static const char* suffix[6] = {".meta", ".in.bin", ".out.bin", ".w.bin", ".coords.bin", ".out_coords.bin"};
+    u32_t i;
+    u32_t j;
+
+    for (i = 0u; i < 4u; i++)
+    {
+        for (j = 0u; j < 6u; j++)
+        {
+            char path[512];
+
+            snprintf(path, sizeof(path), "golden/sparse_chain/%s%s", spChainNames[i], suffix[j]);
+            if (net_files_missing(1, path) != FALSE)
+            {
+                snprintf(missing, cap, "%s", path);
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
 /*____________________ interface ______________________*/
 u32_t net_test_sparse_chain(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
 {
-    static const char* names[4] = {"real_00039549_blk0_l0", "real_00039549_blk0_l1",
-                                   "real_00039549_blk0_l2", "real_00039549_blk0_l3"};
     Nnc_SpCase_t c[4];
     char prefix[256];
+    char missing[512];
     u32_t i;
     u32_t nFail = 0u;
     u8_t loaded = TRUE;
@@ -497,25 +596,48 @@ u32_t net_test_sparse_chain(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
     u32_t diffAt = 0u;
     u32_t numOut = 0u;
 
+    // 4 个用例结构先整体清零: 加载中途 break 时, 未被加载的 c[i+1..3] 的 data 也为 NULL,
+    // 末尾无条件 unload 不会 free 到栈上的野指针 (新工作树未硬链接 golden/sparse_chain 时曾因此段错误)
+    memset(c, 0, sizeof(c));
+    // 读取前先查存在性: 任一文件缺失则该节各用例记 SKIP 并跳过本节 (后续 BUILD / TO_DENSE 节照常),
+    // 不进入读取与解引用; SKIP 计入汇总并使退出码非零 (golden 缺失不得当作通过)
+    if (sp_chain_files_missing(missing, sizeof(missing)) != FALSE)
+    {
+        for (i = 0u; i < 4u; i++)
+        {
+            net_skip(sum, "sparse", spChainNames[i], "golden 缺失: %s", missing);
+        }
+        net_skip(sum, "sparse", "chain_l0-l3_inherit", "golden 缺失: %s", missing);
+        net_skip(sum, "sparse", "golden_l0out==l1in", "golden 缺失: %s", missing);
+        goto build;
+    }
     for (i = 0u; i < 4u; i++)
     {
-        snprintf(prefix, sizeof(prefix), "golden/sparse_chain/%s", names[i]);
+        snprintf(prefix, sizeof(prefix), "golden/sparse_chain/%s", spChainNames[i]);
         if (net_sp_load(prefix, &c[i]) == FALSE)
         {
             loaded = FALSE;
             break;
         }
     }
-    // 逐层单独走表 (坐标显式)
+    // 逐层单独走表 (坐标显式); 加载失败 (文件在但内容不符) 时 4 个单层用例逐条记 FAIL, 汇总行保持自洽
     for (i = 0u; (i < 4u) && (loaded != FALSE); i++)
     {
         u8_t ok = net_sp_one_layer(ctx, &c[i], SP_BUF_FEAT_A, SP_BUF_FEAT_B);
 
-        net_line(sum, "sparse", names[i], (ok != FALSE) ? 1 : 0,
+        net_line(sum, "sparse", spChainNames[i], (ok != FALSE) ? 1 : 0,
                  "rows %u->%u ch %u->%u %s max_abs 0", c[i].num, c[i].numOut, c[i].cin, c[i].cout,
                  (c[i].subm != 0u) ? "subm" : "strided");
         if (ok == FALSE)
         {
+            nFail++;
+        }
+    }
+    if (loaded == FALSE)
+    {
+        for (i = 0u; i < 4u; i++)
+        {
+            net_line(sum, "sparse", spChainNames[i], 0, "golden 读取失败 (文件在但内容不符)");
             nFail++;
         }
     }
@@ -533,7 +655,7 @@ u32_t net_test_sparse_chain(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
     }
     else
     {
-        net_line(sum, "sparse", "chain_l0-l3_inherit", 0, "golden 缺失");
+        net_line(sum, "sparse", "chain_l0-l3_inherit", 0, "golden 读取失败 (文件在但内容不符)");
         nFail++;
     }
     for (i = 0u; i < 4u; i++)
@@ -566,38 +688,51 @@ u32_t net_test_sparse_chain(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
             nFail++;
         }
     }
-    // BUILD 旁路 (strided / subm 各一例, 真实帧坐标)
-    {
-        u8_t ok = net_sp_build_case(ctx, "golden/sparse_build/real_s2_00009244", &numOut, 2u, 0u);
-
-        net_line(sum, "sparse", "build_strided_real_00009244", (ok != FALSE) ? 1 : 0, "num_out %u", numOut);
-        if (ok == FALSE)
-        {
-            nFail++;
-        }
-        ok = net_sp_build_case(ctx, "golden/sparse_build/real_subm_00009244", &numOut, 1u, 1u);
-        net_line(sum, "sparse", "build_subm_real_00009244", (ok != FALSE) ? 1 : 0, "num_out %u", numOut);
-        if (ok == FALSE)
-        {
-            nFail++;
-        }
-    }
-    // TO_DENSE / FROM_DENSE
-    {
-        u8_t ok = net_sp_dense_case(ctx, 1);
-
-        net_line(sum, "sparse", "to_dense_syn_grid", (ok != FALSE) ? 1 : 0, "6x8 -> 8x8x16");
-        if (ok == FALSE)
-        {
-            nFail++;
-        }
-        ok = net_sp_dense_case(ctx, 0);
-        net_line(sum, "sparse", "from_dense_syn_grid", (ok != FALSE) ? 1 : 0, "8x8x16 -> 5x8");
-        if (ok == FALSE)
-        {
-            nFail++;
-        }
-    }
+build:
+    // BUILD 旁路 (strided / subm 各一例, 真实帧坐标); golden 缺失记 SKIP, 失配记 FAIL
+#define SP_BUILD_CASE(name_, prefix_, stride_, subm_)                          \
+    do                                                                        \
+    {                                                                         \
+        u8_t r_ = net_sp_build_case(ctx, prefix_, &numOut, stride_, subm_);   \
+        if (r_ == 2u)                                                         \
+        {                                                                     \
+            net_skip(sum, "sparse", name_, "golden 缺失: %s.*", prefix_);     \
+        }                                                                     \
+        else                                                                  \
+        {                                                                     \
+            net_line(sum, "sparse", name_, (r_ != FALSE) ? 1 : 0, "num_out %u", numOut); \
+            if (r_ == FALSE)                                                  \
+            {                                                                 \
+                nFail++;                                                      \
+            }                                                                 \
+        }                                                                     \
+    } while (0)
+    SP_BUILD_CASE("build_strided_real_00009244", "golden/sparse_build/real_s2_00009244", 2u, 0u);
+    SP_BUILD_CASE("build_subm_real_00009244", "golden/sparse_build/real_subm_00009244", 1u, 1u);
+#undef SP_BUILD_CASE
+    // TO_DENSE / FROM_DENSE: golden 缺失记 SKIP, 失配记 FAIL
+#define SP_DENSE_CASE(name_, toDense_)                                           \
+    do                                                                           \
+    {                                                                            \
+        u8_t r_ = net_sp_dense_case(ctx, toDense_);                              \
+        if (r_ == 2u)                                                            \
+        {                                                                        \
+            net_skip(sum, "sparse", name_, "golden 缺失: golden/sparse_%s/syn_grid.*", \
+                     ((toDense_) != 0) ? "to_dense" : "from_dense");             \
+        }                                                                        \
+        else                                                                     \
+        {                                                                        \
+            net_line(sum, "sparse", name_, (r_ != FALSE) ? 1 : 0, "%s",          \
+                     ((toDense_) != 0) ? "6x8 -> 8x8x16" : "8x8x16 -> 5x8");      \
+            if (r_ == FALSE)                                                     \
+            {                                                                    \
+                nFail++;                                                         \
+            }                                                                    \
+        }                                                                        \
+    } while (0)
+    SP_DENSE_CASE("to_dense_syn_grid", 1);
+    SP_DENSE_CASE("from_dense_syn_grid", 0);
+#undef SP_DENSE_CASE
     net_sp_free();
     return nFail;
 }

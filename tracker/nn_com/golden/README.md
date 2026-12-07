@@ -52,6 +52,7 @@ GPU 推理逐层 hook 抓取；数据 root `train_548_dataset/gt548_normal`（�
 - pillar 数比早期 `DEFAULT_FRAMES` 里的 `expect` 少 1–12 个（旧期望值过期）；测试帧已用 dataloader 逐张量断言，以实际 voxel 数为准
 - 导出时固定 `cudnn.allow_tf32=False`、`deterministic=True`、`benchmark=False`
 - **`*.bin` 被 `.gitignore` 忽略**，版本库里只有 `.meta`。新工作树要么重导（`nnc_export_golden.py` + `nnc_export_net.py`），
-  要么从已有工作树硬链接，否则 `nnc_test` 301 个用例全部 SKIP、`nnc_net_test` 找不到帧
+  要么从已有工作树硬链接，否则 `nnc_test` 301 个用例全部 SKIP、`nnc_net_test` 对缺失用例逐条记 SKIP 并以非零码退出
+  （不崩溃；`make check` 两步都判失败）
 - `decode_nms_ellipse` 的参考答案直接走模型自带 `head.predict()`（含 `velocity_ellipse_nms`）；
   `net/` 的检测框是 PyTorch 整网（`model(batch)`）的输出，不是逐层拼接

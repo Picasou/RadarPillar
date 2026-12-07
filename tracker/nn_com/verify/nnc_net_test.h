@@ -41,13 +41,14 @@ typedef struct
     u32_t refPillars;
 } Nnc_FrameResult_t;
 
-// 测试汇总 (各子测试累加, 任一 FAIL 则总失败)
+// 测试汇总 (各子测试累加, 任一 FAIL 或 SKIP 则总失败: SKIP = golden 缺失, 不得当作通过)
 typedef struct
 {
     FILE* rep;
     u32_t cases;
     u32_t pass;
     u32_t fail;
+    u32_t skip;
 } Nnc_NetSum_t;
 
 /*____________________ interface ______________________*/
@@ -91,5 +92,6 @@ u32_t net_test_audit(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum);
 
 // nnc_net_test.c
 void net_line(Nnc_NetSum_t* sum, const char* sect, const char* name, int ok, const char* fmt, ...);
+void net_skip(Nnc_NetSum_t* sum, const char* sect, const char* name, const char* fmt, ...);
 
 #endif
