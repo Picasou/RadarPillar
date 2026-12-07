@@ -6,8 +6,8 @@ import warnings
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from tracker.checker_py.rosbag_loader import RosbagLoader
-from tracker.checker_py.schemas import VDS
+from tracker.python.modules.rosbag_loader import RosbagLoader
+from tracker.python.schemas import VDS
 
 
 def _vds():

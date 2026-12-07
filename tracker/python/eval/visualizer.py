@@ -13,8 +13,8 @@ from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.lines import Line2D
 from PIL import Image, ImageDraw
 
-# 复用 tools 侧可视化公共件(与 visualize_msr_seq.py 同款 sys.path 方式)
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'utils' / 'visual_utils'))
+# 复用 tools 侧可视化公共件(与 visualize_msr_seq.py 同款 sys.path 方式); eval/ 比仓库根深两层
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'utils' / 'visual_utils'))
 from viz_common import draw_box_bev  # type: ignore[import-not-found]
 
 # CJK 字体注册: 序列名含中文, DejaVu 无 CJK 字形; 依次尝试系统 Noto Sans CJK / WSL Windows SimHei
@@ -28,7 +28,7 @@ for _fp in ('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
     except Exception:
         pass
 
-from .schemas import FRAME, Trk, PTs
+from tracker.python.schemas import FRAME, Trk, PTs
 
 # ---- 风格常量: 全部照抄 visualize_msr.py ----
 DEFAULT_CLASS_NAMES = ['Car', 'Pedestrian', 'Cyclist']

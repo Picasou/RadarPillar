@@ -61,7 +61,7 @@ if [ ! -f "$ORIG_YAML" ]; then
   ORIG_YAML="$TARGET_ROOT/backup_velocity_ellipse_20261103_153413/model_yaml/original_$MODEL.yaml"
 fi
 [ -f "$ORIG_YAML" ] || die "缺原YAML快照: $ORIG_YAML"
-grep -q "range(1, 501)" tracker/checker_py/manager.py || die "manager ID 池非 1-500"
+grep -q "range(1, 501)" tracker/python/modules/manager.py || die "manager ID 池非 1-500"
 
 # 每会话: 原 checker cfg 协议核对 + 原 frame_log 头交叉核对 + 原运行记录帧数
 declare -a EXP_FRAMES=()
@@ -158,6 +158,7 @@ echo "[backup] $BACKUP"
 cp -a "/mnt/d/DataSet/548/DataSet/.test/msrv2_pp64_ch2d_veltrunk_wreg_hm_548_1027/backup_nms15_merge_20261103_164303/source" "$BACKUP/baseline_source" || die "原源码归档失败"
 mkdir -p "$BACKUP/new_source"
 cp -a tracker/checker_py "$BACKUP/new_source/" || die "新源码归档失败"
+cp -a tracker/python "$BACKUP/new_source/" || die "新源码归档失败"   # checker_py 现为 shim, 唯一实现在 tracker/python
 GIT_REV=$(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo unknown)
 cp "$0" "$BACKUP/invoked_script.sh" || die "脚本自留档失败"
 

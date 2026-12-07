@@ -3,13 +3,13 @@ import os
 import warnings
 import numpy as np
 
-from .schemas import (Cfg, VDS, VDD, PT, PTs, GT, GTs,
+from tracker.python.schemas import (Cfg, VDS, VDD, PT, PTs, GT, GTs,
                       Obj, Objs, FRAME, FRAMEs)
-from .utils.rw_struct import (struct_read,
+from tracker.python.utils.rw_struct import (struct_read,
                               Raw_DetHead, Raw_Det,
                               Raw_TrkHead, Raw_Trk,
                               Raw_Vdd, Raw_Vds)
-from .utils.common import c_state_compensate
+from tracker.python.utils.common import c_state_compensate
 
 # AUTOSIL GT_RADAR_TARGET v2.0 bin 布局 (头 8B + 记录 27B 紧凑无 pad, 标度 ×0.01)
 _GT_HEAD_DTYPE = np.dtype([('version', '<u2'), ('frame_cnt', '<u2'),

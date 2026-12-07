@@ -6,7 +6,7 @@ from ctypes import sizeof
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from tracker.utils.rw_struct import Raw_Trk, Raw_TrkHead, struct_write, struct_read
+from tracker.python.utils.rw_struct import Raw_Trk, Raw_TrkHead, struct_write, struct_read
 
 
 def test_decode_short_buffer_raises():

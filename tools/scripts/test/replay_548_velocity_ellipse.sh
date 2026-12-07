@@ -61,7 +61,7 @@ if [ ! -f "$ORIG_YAML" ]; then
   ORIG_YAML="$TARGET_ROOT/backup_velocity_ellipse_20261103_153413/model_yaml/original_$MODEL.yaml"
 fi
 [ -f "$ORIG_YAML" ] || die "缺原YAML快照: $ORIG_YAML"
-grep -q "range(1, 501)" tracker/checker_py/manager.py || die "manager ID 池非 1-500"
+grep -q "range(1, 501)" tracker/python/modules/manager.py || die "manager ID 池非 1-500"
 
 # 每会话: 原 checker cfg 协议核对 + 原 frame_log 头交叉核对 + 原运行记录帧数
 declare -a EXP_FRAMES=()

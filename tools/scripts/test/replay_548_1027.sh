@@ -55,7 +55,7 @@ for m in "${MODELS[@]}"; do
   grep -q "NMS_POST_MAXSIZE: 40" "experiments/MC_DATASET/YAML/$m.yaml" \
     || { echo "$m NMS_POST_MAXSIZE != 40"; exit 2; }
 done
-grep -q "range(1, 501)" tracker/checker_py/manager.py || { echo "manager ID 池非 1-500"; exit 2; }
+grep -q "range(1, 501)" tracker/python/modules/manager.py || { echo "manager ID 池非 1-500"; exit 2; }
 echo "[precheck] ${#MODELS[@]} 模型就绪 (NMS40/ID500)"
 
 expected=$((${#MODELS[@]} * ${#SESSIONS[@]}))

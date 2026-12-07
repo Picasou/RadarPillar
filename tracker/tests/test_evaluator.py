@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from tracker.schemas import GT, GTs, Trk, TrkHistory
-from tracker.evaluator import Evaluator, METRIC_KEYS
+from tracker.python.schemas import GT, GTs, Trk, TrkHistory
+from tracker.python.eval.evaluator import Evaluator, METRIC_KEYS
 
 
 def make_gt(id=1, type=1, x=0.0, y=0.0, vx=1.0, vy=0.0, isghost=0):

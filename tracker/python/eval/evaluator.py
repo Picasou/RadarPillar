@@ -87,6 +87,10 @@ class Evaluator:
         初始化: 评估配置 (匹配门限/指标开关/报告开关) + 类名对齐 + 状态清零
         """
         self.cfg = cfg
+        if class_names is None:                 # 无检测器 (mode=0): 类名取自模型配置
+            import yaml
+            with open(cfg.MODEL.cfg, 'r', encoding='utf-8') as f:
+                class_names = (yaml.safe_load(f) or {}).get('CLASS_NAMES')
         self.class_names = list(class_names or [])
         self.match_dist = float(getattr(cfg.EVALUATE, 'match_dist', 2.0))
         self.do_report = int(getattr(cfg.EVALUATE, 'report', 0)) == 1

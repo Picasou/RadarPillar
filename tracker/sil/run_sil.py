@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from ..schemas import Cfg
-from .. import loader
-from ..evaluator import Evaluator
-from ..utils.rw_struct import Raw_TrkHead, Raw_Trk, struct_read
+from tracker.python.schemas import Cfg
+from tracker.python.modules import loader
+from tracker.python.eval.evaluator import Evaluator
+from tracker.python.utils.rw_struct import Raw_TrkHead, Raw_Trk, struct_read
 
 ARIES = Path(__file__).resolve().parent.parent / 'aries_tracker'
 BIN = ARIES / 'tracker' / 'build' / 'tracker'

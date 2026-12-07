@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import numpy as np
 from types import SimpleNamespace
 
-from tracker.loader import Loader, _GT_HEAD_DTYPE, _GT_REC_DTYPE
+from tracker.python.modules.loader import Loader, _GT_HEAD_DTYPE, _GT_REC_DTYPE
 
 
 def _write_gt_bins(seq_dir, frames):
@@ -34,7 +34,7 @@ def _write_gt_bins(seq_dir, frames):
 
 
 def _make_loader():
-    from tracker.schemas import CfgData
+    from tracker.python.schemas import CfgData
     return Loader(SimpleNamespace(RUN=SimpleNamespace(vds=None),
                                   DATA=CfgData(paths=[])))
 

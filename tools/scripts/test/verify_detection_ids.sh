@@ -18,12 +18,13 @@ from tracker.checker_py.frame_logger import FrameLogger
 from tracker.checker_py.utils.rw_struct import Raw_Trk, Raw_TrkHead, struct_write, struct_read
 
 # 提取实际方法, 避免导入模型/CUDA 依赖。
-ns = dict(Obj=Obj, Trk=Trk, List=list, np=np, Path=Path,
+from tracker.python.modules import manager
+ns = dict(Obj=Obj, Trk=Trk, List=list, np=np, Path=Path, manager=manager,
           Raw_Trk=Raw_Trk, Raw_TrkHead=Raw_TrkHead,
           struct_write=struct_write, wrap180=lambda x: (x + 180) % 360 - 180)
 for filename, classname, selected in [
-    ('tracker/checker_py/detector.py', 'Detector', {'_to_objs'}),
-    ('tracker/checker_py/tracker.py', 'Tracker', {'write_det', '_dump_rows', '_obj_to_raw'}),
+    ('tracker/python/modules/detector.py', 'Detector', {'_to_objs'}),
+    ('tracker/python/modules/output.py', 'Output', {'write_det', '_paths', '_dump_rows', '_obj_to_raw'}),
 ]:
     tree = ast.parse(Path(filename).read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == classname)
@@ -39,8 +40,8 @@ class Tensor:
     numpy = lambda self: self.value
 
 with tempfile.TemporaryDirectory() as tmp:
-    writer = SimpleNamespace(loader=SimpleNamespace(relpath=''), label2src={})
-    for name in ('_dump_rows', '_obj_to_raw'):
+    writer = SimpleNamespace(relpath='', label2src={})   # Output 接口: 直接读 relpath/overlap/mode
+    for name in ('_dump_rows', '_obj_to_raw', 'write_det', '_paths'):   # Output.write_det 经 _paths 定位落盘文件
         setattr(writer, name, ns[name].__get__(writer))
     detector = SimpleNamespace(score_thresh=0.5)
     rows = []
@@ -66,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for mode in (1, 2):
         for overlap in (0, 1):
             writer.mode = mode
-            writer.cfg = SimpleNamespace(RUN=SimpleNamespace(overlap=overlap))
+            writer.overlap = overlap
             ns['write_det'](writer, tmp, rows)
             suffix = '00000' if overlap else '0000%d' % mode
             heads = struct_read(str(Path(tmp) / ('0300.%s.bin' % suffix)), Raw_TrkHead)

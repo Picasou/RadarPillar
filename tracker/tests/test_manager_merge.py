@@ -9,12 +9,12 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from tracker.checker_py.schemas import Trk, TrkHistory, CfgManager, Cfg, Obj
-from tracker.checker_py.manager import TrackerManager, PROB_GAIN
-from tracker.checker_py.frame_logger import FrameLogger
+from tracker.python.schemas import Trk, TrkHistory, CfgManager, Cfg, Obj
+from tracker.python.modules.manager import TrackerManager, PROB_GAIN
+from tracker.python.eval.frame_logger import FrameLogger
 
 CHK_CFG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       'checker_py', 'cfg_checker_py.yaml')
+                       'python', 'cfg', 'cfg.yaml')
 
 
 def make_trk(id=1, x=0.0, y=0.0, vx=5.0, vy=0.0, lifetime_s=10.0,

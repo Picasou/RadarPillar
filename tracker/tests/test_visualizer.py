@@ -7,12 +7,12 @@ import pytest
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from tracker.schemas import Cfg, FRAME, FrameProc, GT, GTs, Objs, Obj, PT, PTs, Trk, TrkHistory, VDD
-from tracker import visualizer
-from tracker.visualizer import Visualizer
+from tracker.python.schemas import Cfg, FRAME, FrameProc, GT, GTs, Objs, Obj, PT, PTs, Trk, TrkHistory, VDD
+from tracker.python.eval import visualizer
+from tracker.python.eval.visualizer import Visualizer
 from viz_common import draw_box_bev
 
-CFG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cfg', 'cfg.yaml')
+CFG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'python', 'cfg', 'cfg.yaml')
 
 
 def make_cfg(**visual_overrides):
