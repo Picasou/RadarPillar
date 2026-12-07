@@ -1,0 +1,33 @@
+# tracker C 模型包元数据
+pack_version 1
+weights_bytes 3253696
+weights_f32 813413
+weights_sha256 f16580424c98a89c4a46bd8ca2fd8cc6f6477298eb43d5575c47c589cb23a688
+n_ops 31
+n_segs 62
+pack_name gt548_normal
+grid 200 80 1
+voxel 1 0.5 20
+pcr 0 -20 -10 200 20 10
+max_pts_pillar 16
+vfe_cin 12
+vfe_cout 32
+attn_d 32
+attn_f 32
+attn_ln_eps 1e-05
+dec_h 40
+dec_w 100
+dec_hm 1
+dec_score_thres 0.2
+dec_post_max 40
+dec_x_step 2
+dec_y_step 1
+dec_x_min 0
+dec_y_min -20
+dec_limit_min 0 -20
+dec_limit_max 200 20
+ell_thresh 1.5
+ell_len 5
+ell_wid 2
+ell_min_speed 0.5
+ell_fallback_r 1
