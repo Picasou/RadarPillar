@@ -77,7 +77,7 @@ docs/      API.md  LAYOUT.md  HOWTO_ADD_OP.md  PERF.md  DELIVERY.md
   `libnnc.a` 无 `malloc/free/calloc/realloc` → 整网。实测 **8 步 0 失败**：
   x86_64 `301/301` + `nnc_net_test 137/137`；aarch64（qemu cortex-a53）`301/301` + `NEON 92/92` +
   `117/117`。
-- **资源**：`sizeof(Nnc_Ctx_t)` = **1.70 MiB**；整网 16 个 buf 另需 **12.8 MiB**（不在 ctx 内）；
+- **资源**：`sizeof(Nnc_Ctx_t)` = **1.39 MiB**；整网 16 个 buf 另需 **12.8 MiB**（不在 ctx 内）；
   库内栈峰值 < 1.4 KiB、无递归。明细见 `PERF.md`。
 - **本轮修掉的库缺陷**（都有对应用例锁定）：
   1. `nnc_pillarize` 对 NaN 坐标点的处理依赖 `(s32_t)NaN` 的未定义行为——原"越界则排除"的否定式判断漏过 NaN，
@@ -101,11 +101,15 @@ docs/      API.md  LAYOUT.md  HOWTO_ADD_OP.md  PERF.md  DELIVERY.md
 ## 已知问题与限制
 
 - **A53 性能未测**：不上板，只有 qemu 正确性回归；整网在 A53 上的耗时、周期数、cache miss 都待上板补。
-- **内存**：`Nnc_Ctx_t` 1.70 MiB + 整网 buf 12.8 MiB，超出 PERF.md 里 "< 1.9 MiB SRAM" 的规划，
-  上板时 buf 必须放 DDR；attn 工作区占 ctx 的 38%（由 `NNC_ATTN_MAX_M=1024` 决定）是压缩重点。
-- **柱数上限不一致**：`NNC_ATTN_MAX_M=1024` < `NNC_MAX_PILLARS=3096`，柱数 > 1024 时 attention 拒绝、
+- **内存**：`Nnc_Ctx_t` 1.39 MiB + 整网 buf 12.8 MiB + 权重 3.1 MiB ≈ 17.3 MiB。有 DDR 的板子上
+  ctx 留 SRAM、buf 放 DDR；**目标板 MAW0101-F2H 是 10 MB SRAM、无 DDR**，扣除 BBIP（7788 KiB）与
+  FreeRTOS 堆/栈/代码后模型预算 < 1.9 MiB，当前完整整网在 F2H 上**装不下**，需极小 student 或换硬件
+  （`PERF.md` "F2H 可装性"）。ctx 内 attn 工作区已由 `NNC_ATTN_MAX_M` 1024→512 从 668 KiB（38.3%）
+  压到 346 KiB（24.3%），剩余大头是 im2col+convOut（464 KiB）与稀疏规则表（218 KiB，稠密 backbone 不用）。
+- **柱数上限不一致**：`NNC_ATTN_MAX_M=512` < `NNC_MAX_PILLARS=3096`，柱数 > 512 时 attention 拒绝、
   整网 Fault（优雅失败、不越界写，有对拍用例锁定）。目标数据集 testing 最大 347、training 最大 409，不触发；
-  若换数据集须先确认，或用 `-DNNC_ATTN_MAX_M=3096` 重编（ctx 增大约 1.6 MiB）。
+  若换数据集须先确认最大柱数，或用 `-DNNC_ATTN_MAX_M=` 重编（attn 工作区按 `M×161 + 6144` 元素随 M 线性，
+  每 1024 行约 +644 KiB；相对当前 512，调到 3096 时 ctx 增大约 1.6 MiB）。
 - **aarch64 整网对拍只跑前 3 帧**（`NET_FRAMES_ARM`，qemu 约 19 s/帧）；ellipse / 稀疏 / 调度 / 健壮性 / 审计各节两架构都全跑。
 - **整网 head 段容差放宽到 `atol=1e-4`**（backbone 中间层仍是 1e-5），依据见 `API.md` §6；最终输出由检测框逐项匹配兜底。
 - 真实数据没有空点云帧、也没有接近 3096 柱的帧（testing 54–347），这两类边界只有合成用例。

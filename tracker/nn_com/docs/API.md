@@ -30,12 +30,13 @@ nnc_net_run(&gNnc);         /* 顺序执行算子表, 任一失败 -> state=Faul
 | `im2col` 复用 | attention 借它作 `m×D` 中间区，convtranspose 与稀疏卷积借它作 `(Cout,Cin)` 权重重排区；互不并发 |
 
 工作区容量由 `nnc_cfg.h` 决定：`NNC_IM2COL_COLS=64`、`NNC_IM2COL_CIN_MAX=192`、`NNC_CONV_COUT_MAX=128`、
-`NNC_ATTN_MAX_M=1024`（`-DNNC_ATTN_MAX_M=` 可覆盖，库与调用方必须同值）、`NNC_MAX_PILLARS=3096`、
-`NNC_SPARSE_ROWS_MAX=3096`、`NNC_SPARSE_PAIR_MAX=9*3096`。`sizeof(Nnc_Ctx_t)` = **1,786,048 B（1.70 MiB）**，
+`NNC_ATTN_MAX_M=512`（`-DNNC_ATTN_MAX_M=` 可覆盖，库与调用方必须同值）、`NNC_MAX_PILLARS=3096`、
+`NNC_SPARSE_ROWS_MAX=3096`、`NNC_SPARSE_PAIR_MAX=9*3096`。`sizeof(Nnc_Ctx_t)` = **1,456,320 B（1.39 MiB）**，
 分区占比见 `PERF.md`。
 
-**容量限制**：`NNC_ATTN_MAX_M=1024` 小于 `NNC_MAX_PILLARS=3096`，柱数超过 1024 时 `nnc_attention` 返回 FALSE、
-整网置 Fault（不越界写）。目标数据集 testing 最大 347 柱、training 最大 409 柱，不触发。
+**容量限制**：`NNC_ATTN_MAX_M=512` 小于 `NNC_MAX_PILLARS=3096`，柱数超过 512 时 `nnc_attention` 返回 FALSE、
+整网置 Fault（不越界写）。目标数据集 testing 最大 347 柱、training 最大 409 柱，不触发；
+换数据集须先确认最大柱数，必要时用 `-DNNC_ATTN_MAX_M=` 重编（attn 工作区随 M 线性）。
 
 ## 2. 调用关系
 

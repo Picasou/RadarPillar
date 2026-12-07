@@ -44,7 +44,7 @@ GPU 推理逐层 hook 抓取；数据 root `train_548_dataset/gt548_normal`（�
 00009208 00010496 00011968 00022422 00024913）+ 00039615、00050057，全库 pillar 最少 00018854（54）、
 最多 00024933（347），以及与 301 逐层用例同帧的 training 帧 00008696（409）、00024955（346）。
 5 个合成边界帧：`syn_empty`（空点云）、`syn_one_pillar`、`syn_all_outside`、`syn_one_pillar_20pts`、
-`syn_over_capacity`（3096 柱，超过 attention 的 `NNC_ATTN_MAX_M=1024`，作容量边界用例）。
+`syn_over_capacity`（3096 柱，超过 attention 的 `NNC_ATTN_MAX_M=512`，作容量边界用例：整网应置 Fault）。
 
 ## 注意
 

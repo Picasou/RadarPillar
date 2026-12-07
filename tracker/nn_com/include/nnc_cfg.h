@@ -82,8 +82,10 @@ extern "C"
 #define NNC_ELLIPSE_FALLBACK_R  (1.f)
 
 /* 工作区容量 */
+/* attention 行数上限: 目标数据集真实帧柱数最大 409, 取 512;
+ * 注意仍小于 NNC_MAX_PILLARS, 柱数超过时 attention 拒绝 (见 docs/API.md 容量限制) */
 #ifndef NNC_ATTN_MAX_M
-#define NNC_ATTN_MAX_M          (1024u)
+#define NNC_ATTN_MAX_M          (512u)
 #endif
 #define NNC_IM2COL_ROWS         (1u)
 #define NNC_IM2COL_COLS         (64u)

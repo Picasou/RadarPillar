@@ -37,11 +37,12 @@ ref 是纯标量实现，上表是**正确性基线**，不是优化目标。NEO
 | conv2d | im2col 标量 + 微内核 + bias/ReLU | 高（kernel-bound，约 3–4× vs ref） | 192ch 层 1.77 GMAC 占端到端大头 |
 | convtranspose2d | 每个 (kh,kw) 一次 (Cout×Cin) 重排 + 整块 GEMM，再散写 | 高 | GEMM 占 cin·cout·k²·npix，散写只占 1/k² |
 | vfe | 权重整帧转置一次，逐柱 [n×12]@[12×32] 走微内核，`vmaxq` 归约 | 中（每柱 MAC 少，但柱数多） | 每柱 16·32·12 = 6.1 kMAC，3000 柱 ≈ 18 MMAC |
-| attention | QKV/out_proj/FFN 四个线性层整批走微内核；scores/AV 向量化；softmax/LN 保持 ref | 中 | 线性层约 6 MMAC@M=1024；scores+AV 各 33.5 MMAC 已向量化 |
+| attention | QKV/out_proj/FFN 四个线性层整批走微内核；scores/AV 向量化；softmax/LN 保持 ref | 中 | 线性层约 6 MMAC@M=1024（M 为实际柱数，下同）；scores+AV 各 33.5 MMAC 已向量化 |
 
 ### 在 A53 上收益有限的部分（原因）
 
-- **attention 的 softmax**：`expf` 是标量 libm 调用，M=1024 时约 1e6 次，按每次 20–40 cycle
+- **attention 的 softmax**：`expf` 是标量 libm 调用，M=1024 时约 1e6 次（次数随 M² 增长；目标数据集
+  真实帧柱数最大 409，对应约 1.7e5 次），按每次 20–40 cycle
   估算约 20–40 Mcycle，向量化收益被它吃掉；换多项式近似 exp 会破坏与 ref 的 1e-5 判据，
   本轮不做。
 - **decode_nms / pillarize / scatter / add / concat**：访存/标量逻辑为主，MAC 很少，本轮保持 ref；
@@ -60,26 +61,28 @@ ref 是纯标量实现，上表是**正确性基线**，不是优化目标。NEO
 
 > 本节是**静态占用**，与性能无关；A53 的耗时仍要上板测。数字由 `nnc_net_test` 的 audit 节与 `-fstack-usage` 得出。
 
-### `sizeof(Nnc_Ctx_t)` = 1,786,048 B（1.70 MiB）
+### `sizeof(Nnc_Ctx_t)` = 1,456,320 B（1.39 MiB）
 
 | 区 | 字节 | 占比 | 说明 |
 |---|---:|---:|---|
-| attn 工作区 | 668.0 KiB | 38.3% | `attnQkv[1024×96]` + `attnKt[32×1024]` + `attnVp[1024×32]` + `attnRow` + `attnWt`；随 `NNC_ATTN_MAX_M` 线性 |
-| im2col + convOut | 464.0 KiB | 26.6% | `im2col[64×1728]`（最大层 cin×k×k=1728）+ `convOut[128×64]` |
-| 稀疏规则表 | 217.8 KiB | 12.5% | `sparsePair[9×3096×2]` u32 + `sparsePairOff` + `sparseNumPerLoc` |
-| pillar | 133.0 KiB | 7.6% | 3096 × `Nnc_Pillar_t`（44 B） |
-| det + cand | 96.8 KiB | 5.5% | 候选 4096 × 24 B |
-| cellToPillar + sparseMap | 125.0 KiB | 7.1% | 16000 × (s32 + u16 + u16) |
-| 稀疏坐标双缓冲 | 24.2 KiB | 1.4% | `sparseCoordBuf[2][3096×2]` u16 |
-| 其余（param / ops / buf / vfe / suppressed） | ~15 KiB | 0.9% | |
+| attn 工作区 | 346.0 KiB | 24.3% | `attnQkv[512×96]` + `attnKt[32×512]` + `attnVp[512×32]` + `attnRow` + `attnWt`；随 `NNC_ATTN_MAX_M` 线性 |
+| im2col + convOut | 464.0 KiB | 32.6% | `im2col[64×1728]`（最大层 cin×k×k=1728）+ `convOut[128×64]` |
+| 稀疏规则表 | 217.8 KiB | 15.3% | `sparsePair[9×3096×2]` u32 + `sparsePairOff` + `sparseNumPerLoc` |
+| pillar | 133.0 KiB | 9.4% | 3096 × `Nnc_Pillar_t`（44 B） |
+| det + cand | 96.8 KiB | 6.8% | 候选 4096 × 24 B |
+| cellToPillar + sparseMap | 125.0 KiB | 8.8% | 16000 × (s32 + u16 + u16) |
+| 稀疏坐标双缓冲 | 24.2 KiB | 1.7% | `sparseCoordBuf[2][3096×2]` u16 |
+| 其余（param / ops / buf / vfe / suppressed） | ~15 KiB | 1.1% | |
 
 **整网 buf（不在 ctx 内，调用方提供）**：16 个 buf 共 **13,404,288 B = 12.8 MiB**（f32），
 其中 concat 出口 `(192,40,100)` 768 K 元素占最大头，分配表见 `LAYOUT.md` §8.1。
 
-**对 SRAM 规划的影响**：ctx 1.70 MiB 已接近"< 1.9 MiB"的上限，再加 12.8 MiB 的 buf 装不下——
-上板时 ctx 可留 SRAM、整网 buf 必须放 DDR，或把 buf 按阶段分块流式复用（concat/deblock 段）。
-ctx 内最值得压的是 attn 工作区：它由 `NNC_ATTN_MAX_M=1024` 决定，若按真实最大柱数 409 配置
-（`-DNNC_ATTN_MAX_M=512`）可降到约 323 KiB（按 `M×161 + 6144` 元素算），ctx 降到约 1.37 MiB。
+**对 SRAM 规划的影响**：ctx 1.39 MiB 在"< 1.9 MiB"的上限内，再加 12.8 MiB 的 buf 装不下。有 DDR 的板子上
+ctx 可留 SRAM、整网 buf 放 DDR，或把 buf 按阶段分块流式复用（concat/deblock 段）；
+**目标板 MAW0101-F2H 是 10 MB SRAM、无 DDR**，这条路走不通，见下方"F2H 可装性"。
+attn 工作区由 `NNC_ATTN_MAX_M` 决定，默认已按真实最大柱数 409 配到 512（原 1024，668 KiB / 38.3%）：
+元素数 `M×161 + 6144`（QKV 96 + Kt 32 + Vp 32 + Row 1 每行，另加 NEON 转置权重 6144），M=512 时 346 KiB。
+若换到柱数更多的数据集须同步上调（`-DNNC_ATTN_MAX_M=`，每 1024 行 +644 KiB）。
 稀疏规则表 218 KiB 只在用 `NNC_OP_SPARSE_BUILD` 时需要；目标模型是稠密 backbone，若确认不用稀疏链可裁掉。
 
 ### 栈（`-fstack-usage`，库内无递归）
@@ -109,4 +112,12 @@ ctx 内最值得压的是 attn 工作区：它由 `NNC_ATTN_MAX_M=1024` 决定�
 - A53 无 SDOT/UDOT：INT8 只省内存和带宽，不省算力
 - 软件 CFAR 占 CORE2/CORE3，推理默认只有 CORE0/CORE1
 - 模型可用 SRAM 按 < 1.9 MiB 规划；concat 层 INT8 下 3000 KiB 已超过全部 2452 KiB，上板必须分块
-- FP32 整网实测静态占用：`Nnc_Ctx_t` 1.70 MiB + buf 12.8 MiB（见上"第 4 步"），buf 必须放 DDR
+- FP32 整网实测静态占用：`Nnc_Ctx_t` 1.39 MiB + buf 12.8 MiB（见上"第 4 步"）；有 DDR 的板子 buf 放 DDR
+
+### F2H 可装性（MAW0101-F2H：10 MB SRAM、无 DDR）
+
+- 应用区 9696 KiB，其中 BBIP 占 7788 KiB；扣掉 FreeRTOS 堆/栈/代码后模型预算 **< 1.9 MiB**（item 13/25 口径）。
+- 当前完整整网（FP32）静态占用：ctx **1.39 MiB** + 激活 buf **12.8 MiB** + 权重 **3.1 MiB**（`weights.bin`
+  3,253,652 B）≈ **17.3 MiB**，约为预算的 9 倍。`NNC_ATTN_MAX_M` 1024→512 只省下 ctx 里的 322 KiB，
+  不改变"装不下"的结论。
+- 结论：当前完整整网在 F2H 上装不下，需要极小 student 或换硬件。
