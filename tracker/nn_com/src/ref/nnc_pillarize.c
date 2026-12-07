@@ -29,9 +29,12 @@ u8_t nnc_pillarize(Nnc_Ctx_t* ctx, const f32_t* pts, u32_t num,
         s32_t cell;
         s32_t idx;
 
-        if ((p[2] < NNC_PCR_MIN_Z) || (p[2] >= NNC_PCR_MAX_Z) ||
-            (p[0] < NNC_PCR_MIN_X) || (p[0] >= NNC_PCR_MAX_X) ||
-            (p[1] < NNC_PCR_MIN_Y) || (p[1] >= NNC_PCR_MAX_Y))
+        // 肯定式判断"在范围内": NaN 的任何比较为假 → 整体为假 → 被排除.
+        // 不能写成"越界则排除"的否定式: NaN 会漏过, 随后 (s32_t)NaN 是未定义行为
+        // (x86 得 INT_MIN 被后面的 <0 拦住, A53 得 0 → 被收进 (0,0) 柱)
+        if (!((p[2] >= NNC_PCR_MIN_Z) && (p[2] < NNC_PCR_MAX_Z) &&
+              (p[0] >= NNC_PCR_MIN_X) && (p[0] < NNC_PCR_MAX_X) &&
+              (p[1] >= NNC_PCR_MIN_Y) && (p[1] < NNC_PCR_MAX_Y)))
         {
             continue;
         }

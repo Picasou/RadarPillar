@@ -3,7 +3,7 @@
 #   ARCH=x86_64  gcc 11, 对拍 + 基准
 #   ARCH=aarch64 Xilinx GCC 12.2, 交叉编译 + qemu 运行 + 指令扫描
 ###################################################################################
-.PHONY: nncom nncomClean run scan
+.PHONY: nncom nncomClean run runnet scan check
 
 ###################################################################################
 # 工具链
@@ -60,6 +60,7 @@ NNC_SOURCES = \
     src/ref/nnc_concat.c \
     src/ref/nnc_add.c \
     src/ref/nnc_decode_nms.c \
+    src/ref/nnc_decode_nms_ellipse.c \
     src/ref/nnc_sparse_build.c \
     src/ref/nnc_sparse_subm.c \
     src/ref/nnc_sparse_strided.c \
@@ -78,7 +79,7 @@ NNC_OBJECTS = $(addprefix $(OBJ_DIR)/, $(NNC_SOURCES:.c=.o))
 ###################################################################################
 # 构建
 ###################################################################################
-nncom: $(NNC_LIB) $(NNC_TEST) $(NNC_BENCH)
+nncom: $(NNC_LIB) $(NNC_TEST) $(NNC_BENCH) $(NNC_NET_TEST)
 
 $(OBJ_DIR)/src/ref/%.o: src/ref/%.c
 	@mkdir -p $(dir $@)
@@ -105,6 +106,21 @@ $(NNC_BENCH): $(OBJ_DIR)/verify/nnc_bench.o $(NNC_LIB)
 	@echo '[nnc $(ARCH)] link $(notdir $@)'
 	@$(CC) $(ARCH_LDFLAGS) $(OBJ_DIR)/verify/nnc_bench.o $(NNC_LIB) -o $@ -lm
 
+# 第 4 步: ellipse 解码 + 稠密整网 + 稀疏链走表 + 调度/健壮性 + 资源审计
+NNC_NET_TEST = $(BUILD_DIR)/nnc_net_test
+NNC_NET_SRCS = $(wildcard verify/nnc_net_*.c)
+NNC_NET_OBJS = $(addprefix $(OBJ_DIR)/, $(NNC_NET_SRCS:.c=.o))
+
+$(NNC_NET_TEST): $(NNC_NET_OBJS) $(NNC_LIB)
+	@mkdir -p $(dir $@)
+	@echo '[nnc $(ARCH)] link $(notdir $@)'
+	@$(CC) $(ARCH_LDFLAGS) -I./include -I./verify $(NNC_NET_OBJS) $(NNC_LIB) -o $@ -lm
+
+$(OBJ_DIR)/verify/nnc_net_%.o: verify/nnc_net_%.c verify/nnc_net_common.h verify/nnc_net_plan.h
+	@mkdir -p $(dir $@)
+	@echo '[nnc $(ARCH)] net $(notdir $<)'
+	@$(CC) -c $(BASE_CFLAGS) -I./verify "$<" -o $@
+
 ###################################################################################
 # 运行与扫描
 ###################################################################################
@@ -115,12 +131,38 @@ else
 	$(NNC_TEST) verify/report_x86_64.txt
 endif
 
+# 整网对拍: 跑 nnc_net_test, 输出 verify/report_net_<arch>.txt; 任一用例失败非零退出
+# NET_FRAMES: 整网对拍的帧数上限, 0=全部; qemu 上整网很慢, aarch64 默认只跑 3 帧
+#            (ellipse/稀疏/调度/健壮性/审计各节与帧数无关, 两架构都全跑)
+NET_FRAMES ?= $(if $(filter aarch64,$(ARCH)),3,0)
+runnet: $(NNC_NET_TEST)
+	@echo '[nnc $(ARCH)] nnc_net_test (整网帧数上限 $(NET_FRAMES)) ...'
+ifeq ($(ARCH),aarch64)
+	$(QEMU) $(NNC_NET_TEST) verify/report_net_aarch64.txt $(NET_FRAMES)
+else
+	$(NNC_NET_TEST) verify/report_net_x86_64.txt $(NET_FRAMES)
+endif
+
+# 库内不得出现动态内存分配 (无全局大数组, 工作区全在 Nnc_Ctx_t 内)
+noalloc: $(NNC_LIB)
+	@echo '[nnc $(ARCH)] 检查 libnnc.a 无 malloc/free/calloc/realloc ...'
+	@if $(CROSS)nm -u $(NNC_LIB) 2>/dev/null | grep -E '\b(malloc|free|calloc|realloc|aligned_alloc|posix_memalign)\b'; then \
+		echo '[nnc] 库内引用了动态内存分配, 失败'; \
+		exit 1; \
+	else \
+		echo '[nnc] 库内无动态内存分配'; \
+	fi
+
+# 一条命令全量验证: 双架构净构建(零警告) + 301 对拍 + NEON 对拍 + 指令扫描 + 无动态内存 + 整网对拍
+check:
+	@bash verify/run_check.sh
+
 # qemu 的 cortex-a53 模型不拦 FP16 与指针鉴权, 指令扫描兜底
 # 只扫本库产物: sysroot 的 crt 启动代码(_init/_fini)自带 paciasp/bti, 不属于本库
 scan: $(NNC_TEST)
 ifeq ($(ARCH),aarch64)
 	@echo '[nnc] 扫描 aarch64 禁用指令 ...'
-	@if $(CROSS)objdump -d $(NNC_LIB) $(OBJ_DIR)/verify/nnc_test.o $(OBJ_DIR)/verify/nnc_bench.o | grep -E '\b(sdot|udot|fadd\.8h|fmul\.8h|fmla\.8h|fcmla|fjcvtz|paciasp|bti)\b'; then \
+	@if $(CROSS)objdump -d $(NNC_LIB) $(OBJ_DIR)/verify/nnc_test.o $(OBJ_DIR)/verify/nnc_bench.o $(NNC_NET_OBJS) | grep -E '\b(sdot|udot|fadd\.8h|fmul\.8h|fmla\.8h|fcmla|fjcvtz|paciasp|bti)\b'; then \
 		echo '[nnc] 命中禁用指令, 失败'; \
 		exit 1; \
 	else \

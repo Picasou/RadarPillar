@@ -1,0 +1,27 @@
+# nn_com 整网帧参考
+case syn_over_capacity
+dtype f32
+frame syn_over_capacity
+split synth
+n_pts 3300
+tol_abs 1e-05
+tol_rel 0.0001
+# node <name> <offset_elems> <c> <h> <w>
+node vfe_out 0 32 3096 1
+node attn_out 99072 32 3096 1
+node scatter 198144 32 80 200
+node blk0 710144 64 40 100
+node blk1 966144 64 20 50
+node blk2 1030144 64 10 25
+node deblock0 1046144 64 40 100
+node deblock1 1302144 64 40 100
+node deblock2 1558144 64 40 100
+node concat 1814144 192 40 100
+node head_shared 2582144 64 40 100
+node head_trunk 2838144 64 40 100
+node hm 3094144 1 40 100
+node reg 3098144 2 40 100
+node vel 3106144 2 40 100
+node logits 3114144 5 40 100
+shape_out 1 1 12 5
+n_dets 12

@@ -1,0 +1,24 @@
+# 整网帧: <frame> <split> <n_pts> <n_pillars>; 文件 golden/net/frame_<frame>.*
+frame 00001408 testing 282 152
+frame 00002159 testing 366 185
+frame 00003507 testing 255 181
+frame 00004920 testing 327 197
+frame 00005523 testing 266 174
+frame 00006441 testing 273 169
+frame 00007384 testing 301 180
+frame 00009208 testing 202 134
+frame 00010496 testing 447 163
+frame 00011968 testing 197 129
+frame 00022422 testing 412 250
+frame 00024913 testing 501 282
+frame 00039615 testing 510 249
+frame 00050057 testing 431 236
+frame 00018854 testing 242 54
+frame 00024933 testing 642 347
+frame 00008696 training 493 409
+frame 00024955 training 800 346
+frame syn_empty synth 0 0
+frame syn_one_pillar synth 1 1
+frame syn_all_outside synth 4 0
+frame syn_over_capacity synth 3300 3096
+frame syn_one_pillar_20pts synth 20 1

@@ -1,0 +1,27 @@
+# nn_com 整网帧参考
+case 00005523
+dtype f32
+frame 00005523
+split testing
+n_pts 266
+tol_abs 1e-05
+tol_rel 0.0001
+# node <name> <offset_elems> <c> <h> <w>
+node vfe_out 0 32 174 1
+node attn_out 5568 32 174 1
+node scatter 11136 32 80 200
+node blk0 523136 64 40 100
+node blk1 779136 64 20 50
+node blk2 843136 64 10 25
+node deblock0 859136 64 40 100
+node deblock1 1115136 64 40 100
+node deblock2 1371136 64 40 100
+node concat 1627136 192 40 100
+node head_shared 2395136 64 40 100
+node head_trunk 2651136 64 40 100
+node hm 2907136 1 40 100
+node reg 2911136 2 40 100
+node vel 2919136 2 40 100
+node logits 2927136 5 40 100
+shape_out 1 1 6 5
+n_dets 6

@@ -15,18 +15,27 @@ nnc_net_run(&gNnc);         /* 顺序执行算子表, 任一失败 -> state=Faul
 
 | 成员 | 用途 |
 |---|---|
-| `buf[16]` | 张量缓冲，`Nnc_Tensor_t {f32_t* data; c,h,w;}`，`data` 须 64 B 对齐 |
-| `ops[64]` / `opNum` | 算子表（§5） |
-| `param` | 参数表：`conv[64]` / `vfe[4]` / `attn[4]` / `dec[4]`，由 `Nnc_OpEntry_t.param` 索引 |
+| `buf[16]` | 张量缓冲，`Nnc_Tensor_t {f32_t* data; c,h,w; cap;}`，`data` 须 64 B 对齐；`cap` 是 `data` 的元素容量（§4.1） |
+| `ops[64]` / `opNum` | 算子表（§4） |
+| `param` | 参数表：`conv[64]` / `vfe[4]` / `attn[4]` / `dec[4]` / `ell[4]`（ellipse 解码）/ `sparse[32]`（稀疏调度），由 `Nnc_OpEntry_t.param` 索引 |
 | `pillar[3096]` / `pillarNum` | pillarize 输出，vfe/scatter 输入 |
-| `det[40]` / `detNum` | decode 输出 |
+| `det[40]` / `detNum` | decode 输出（circle 与 ellipse 共用） |
+| `sparseCoordBuf[2][3096*2]` | 稀疏调度的层间坐标双缓冲（u16 x/y），`sparseSel` 选当前输出槽 |
+| `sparseNumPerLoc[9]` / `sparsePair[27864*2]` / `sparsePairOff[10]` | `NNC_OP_SPARSE_BUILD` 的规则表输出 |
+| `sparseSel` / `sparseHasCoord` / `sparseNum` | 稀疏层间状态：输出槽选择、是否有可继承坐标、可继承的行数；每次 `nnc_net_run` 入口复位 |
+| `suppressed[4096]` | NMS 抑制标记（circle / ellipse 共用，移出栈以控制栈深） |
 | 其余 | 内部工作区（`cellToPillar`、`attn*`、`im2col`、`convOut`、`cand`、`sparseMapIn/Out`），调用方不碰 |
 | `vfeWt` / `vfeFeat` / `vfeOut` | NEON VFE 的转置权重（12×32）、逐柱特征与线性输出 |
 | `attnWt` | NEON attention 的转置线性权重（qkv/out/ff1/ff2 共 6144 f32） |
-| `im2col` 复用 | attention 借它作 `m×D` 中间区，convtranspose 借它作 `(Cout,Cin)` 权重重排区；两者与 conv2d 不并发 |
+| `im2col` 复用 | attention 借它作 `m×D` 中间区，convtranspose 与稀疏卷积借它作 `(Cout,Cin)` 权重重排区；互不并发 |
 
 工作区容量由 `nnc_cfg.h` 决定：`NNC_IM2COL_COLS=64`、`NNC_IM2COL_CIN_MAX=192`、`NNC_CONV_COUT_MAX=128`、
-`NNC_ATTN_MAX_M=1024`（`-DNNC_ATTN_MAX_M=` 可覆盖，库与调用方必须同值）、`NNC_MAX_PILLARS=3096`。
+`NNC_ATTN_MAX_M=1024`（`-DNNC_ATTN_MAX_M=` 可覆盖，库与调用方必须同值）、`NNC_MAX_PILLARS=3096`、
+`NNC_SPARSE_ROWS_MAX=3096`、`NNC_SPARSE_PAIR_MAX=9*3096`。`sizeof(Nnc_Ctx_t)` = **1,786,048 B（1.70 MiB）**，
+分区占比见 `PERF.md`。
+
+**容量限制**：`NNC_ATTN_MAX_M=1024` 小于 `NNC_MAX_PILLARS=3096`，柱数超过 1024 时 `nnc_attention` 返回 FALSE、
+整网置 Fault（不越界写）。目标数据集 testing 最大 347 柱、training 最大 409 柱，不触发。
 
 ## 2. 调用关系
 
@@ -118,30 +127,79 @@ nnc_decode_nms(logits) ──> ctx->det
 - `in (C,H,W)` + `coords (num,2)` → `out (num,C)`，行序 = 坐标表行序。
 - 活跃集 **按坐标表继承**，不按特征非零判定（BN+ReLU 后活跃格可能全零）。
 
+### 3.11 nnc_decode_nms_ellipse
+
+- 对应 `pcdet/models/model_utils/centernet_utils.py` 的 `velocity_ellipse_nms`
+  （`msrv2_pp64_ch2d_veltrunk_gt548_normal.yaml`：`NMS_TYPE=velocity_ellipse`）。circle 版 `nnc_decode_nms` 语义不变。
+- 候选收集与 circle 相同：`sigmoid(hm) > scoreThres`，`x/y ∈ [limMin, limMax]`（闭区间）。
+- 排序：分数降序，**同分按 cell 降序**——对应 numpy `scores.argsort()[::-1]`
+  （默认 stable 升序再反转，同分组内索引降序；实测确认）。注意 circle 是同分 cell **升序**。
+- 胜者速度 `speed = sqrt(vx²+vy²)`：`speed` 非有限、`== 0` 或 `< minSpeed` → 回退圆形，
+  `dx²+dy² <= fallbackR²` 抑制；否则把偏移旋转到胜者速度坐标系，
+  `(u/(ellLen/2))² + (v/(ellWid/2))² <= ellThres` 抑制。只抑制排序中排在其后的候选。
+- 仅存活者发起抑制（A 抑制 B 后，B 不再抑制 C）。保留前 `postMax` 个。
+- 参数合法性同 PyTorch：`ellThres/ellLen/ellWid/fallbackR` 有限且 `> 0`，`minSpeed >= 0`；否则返回 FALSE。
+- 精度：候选与排序 FP32；`u/v` 的归一化在 **double** 中完成（numba 里 `inv_len` 是 float64 标量）。
+- 目标模型参数：thresh 1.5、长轴 5.0、短轴 2.0、minSpeed 0.5、fallbackR 1.0、postMax 40。
+
 ## 4. 算子表
 
 ```c
 typedef struct {
     Nnc_OpId_t op;
     u16_t in[3];   /* 输入 buf id, 未用填 NNC_BUF_NONE */
-    u16_t out;     /* 输出 buf id */
-    u16_t param;   /* 参数块 id */
+    u16_t out;     /* 输出 buf id, 无输出填 NNC_BUF_NONE */
+    u16_t param;   /* 参数块 id, 指向 Nnc_Ctx_t.param 内同类型表 */
 } Nnc_OpEntry_t;
 ```
 
 `nnc_net_run` 的取参约定：
 
-| op | in[0] | in[1] | out | param |
-|---|---|---|---|---|
-| `NNC_OP_PILLARIZE` | 点云张量 `{h=N, w=6}` | — | `NNC_BUF_NONE` | — |
-| `NNC_OP_VFE` | 点云张量 | — | `{c=32,h=M,w=1}` | `vfe[i]` |
-| `NNC_OP_ATTENTION` | `{c=D,h=M}`，原地写回 | — | 可填 `in[0]` | `attn[i]` |
-| `NNC_OP_SCATTER` | `{c=C,h=M,w=1}` | — | `{c=C,h=H,w=W}` | — |
-| `NNC_OP_CONV2D` | `{c=Cin,h=H,w=W}` | — | 输出张量 | `conv[i]` |
-| `NNC_OP_CONVTRANSPOSE2D` | 同上 | — | 同上 | `conv[i]` |
-| `NNC_OP_ADD` | `a` | `b` | 同形 | — |
-| `NNC_OP_CONCAT` | `in[0..2]` 依次 | | 拼接输出 | — |
-| `NNC_OP_DECODE_NMS` | `{c=5,h=H,w=W}` | — | `NNC_BUF_NONE`，写 `ctx->det` | `dec[i]` |
+| op | in[0] | in[1] | in[2] | out | param |
+|---|---|---|---|---|---|
+| `NNC_OP_PILLARIZE` | 点云张量 `{h=N, w=6}` | — | — | `NNC_BUF_NONE` | — |
+| `NNC_OP_VFE` | 点云张量 | — | — | `{c=32, h=容量, w=1}` → 回写 `h=pillarNum` | `vfe[i]` |
+| `NNC_OP_ATTENTION` | `{c=D,h=M}`，原地写回 | — | — | `NNC_BUF_NONE` | `attn[i]` |
+| `NNC_OP_SCATTER` | `{c=C,h=M,w=1}` | — | — | `{c=C,h=H,w=W}`（调用方给，画布不推导） | — |
+| `NNC_OP_CONV2D` | `{c=Cin,h=H,w=W}` | — | — | 形状自动推导 | `conv[i]` |
+| `NNC_OP_CONVTRANSPOSE2D` | 同上 | — | — | `{Cout, H*k, W*k}` 自动推导 | `conv[i]` |
+| `NNC_OP_ADD` | `a` | `b` | — | 同形（调用方给） | — |
+| `NNC_OP_CONCAT` | `in[0..2]` 依次，遇 `NNC_BUF_NONE` 止 | | | `{ΣCi, H, W}` 自动推导 | — |
+| `NNC_OP_DECODE_NMS` | `{c=5,h=H,w=W}` | — | — | `NNC_BUF_NONE`，写 `ctx->det` | `dec[i]` |
+| `NNC_OP_DECODE_NMS_ELLIPSE` | `{c=5,h=H,w=W}` | — | — | `NNC_BUF_NONE`，写 `ctx->det` | `ell[i]` |
+| `NNC_OP_SPARSE_BUILD` | 坐标 `{h=num, w=2}`（u16） | — | — | `NNC_BUF_NONE`，写规则表 | `sparse[i]` |
+| `NNC_OP_SPARSE_SUBM` / `NNC_OP_SPARSE_STRIDED` | 特征 `{c=Cin, h=num, w=1}` | 坐标 `{h=num, w=2}`，或 `NNC_BUF_NONE` 继承 | — | `{Cout, numOut, 1}` 自动推导 | `sparse[i]` |
+| `NNC_OP_SPARSE_TO_DENSE` | 特征 `{c=C, h=num, w=1}` | 坐标，或 `NNC_BUF_NONE` 继承 | — | `{C, H, W}`：`h/w` 调用方给（目标画布），`c` 回写 | `sparse[i]`（用 `h/w` 以外字段时可填 0） |
+| `NNC_OP_SPARSE_FROM_DENSE` | 稠密 `{c=C,h=H,w=W}` | 坐标，或 `NNC_BUF_NONE` 继承 | — | `{C, num, 1}` 自动推导 | — |
+
+### 4.1 形状回写与容量 `cap`
+
+- 调用方只需给每个 buf 绑定 `data` 与 **`cap`（元素容量）**；vfe / conv / convtranspose / concat / 稀疏各分支
+  在执行前由输入形状与层参数推导输出形状，校验 `c*h*w <= cap` 后回写 `out->c/h/w`，下游 op 直接读。
+  因此同一个 buf 可在不同 op 中呈现不同形状（整网表里 buf 3..9 在 backbone 阶段是特征图，head 阶段复用为 hm/reg/vel）。
+- **兼容规则**：`cap == 0` 表示调用方未声明容量，此时以 *当前* `c*h*w` 为容量——推导出的形状必须与调用方填的一致，
+  与引入 `cap` 之前的旧行为完全相同。
+- 容量不足、形状无法推导（`hout/wout == 0`）、`data == NULL` 一律返回 FALSE 并置 Fault，不写任何数据。
+
+### 4.2 稀疏调度的层间坐标继承
+
+- 稀疏特征用 `{c=C, h=num, w=1}` 表示 `(num,C)`；坐标用 `{c=1, h=num, w=2}`，`data` 为 `u16 x/y`。
+- `in[1] != NNC_BUF_NONE`：本层坐标显式给定，net_run 把它拷入 ctx 的坐标输入槽。
+- `in[1] == NNC_BUF_NONE`：继承**上一稀疏层**的输出坐标（已在输入槽），要求行数与该层输出一致，否则 Fault。
+  典型链：l0 给坐标（strided），l1..lN 全部继承（subm）。
+- `NNC_OP_SPARSE_BUILD` 是**旁路算子**：只产出规则表（`sparseNumPerLoc` / `sparsePair` / `sparsePairOff`）与
+  规范序坐标，**不参与坐标链**——规范序与特征行序无关，不能作为下一层的输入坐标。
+- `NNC_OP_SPARSE_TO_DENSE` 之后坐标链作废（不再是稀疏张量）；`FROM_DENSE` 之后可继续继承（坐标即其输出行序）。
+- 层间状态（`sparseSel` / `sparseHasCoord` / `sparseNum`）在每次 `nnc_net_run` 入口复位。
+
+### 4.3 Fault 语义
+
+- `opNum > NNC_MAX_OPS`、op 未知（超出 `Nnc_OpId_t`）、param 越界、buf id 非法（非 `NNC_BUF_NONE` 且 `>= NNC_NUM_BUF`）、
+  算子返回 FALSE → 立即停止，`state = Nnc_State_Fault`，**其后的 op 不再执行**。
+- `state != Ready` 时 `nnc_net_run` 直接返回 FALSE；`nnc_init` 可把 Fault 的 ctx 复位为 Ready
+  （注意 `nnc_init` 同时清空 `buf[].data`，须重新绑定）。
+- 参数越界检查在读参数块**之前**进行，不会越界访问 `ctx->param`。
+- `verify/nnc_net_sched.c` / `nnc_net_robust*.c` 逐条覆盖上述路径。
 
 稀疏算子（`NNC_OP_SPARSE_*`）的 ref 实现已就绪；`nnc_net_run` 的稀疏调度尚未接线
 （需要参数块与坐标缓冲区，第 4 步补），当前仍返回 FALSE。
@@ -172,6 +230,7 @@ tol_rel 1e-04
 | conv2d / convtranspose2d | `k s prepad pad relu` |
 | attention | `ffn`（FFN 宽度）；`shape_in 1 <D> <M> 1` |
 | decode_nms | `hm score_thres nms_thres nms_wx nms_wy post_max x_step y_step x_min y_min limit_min <x> <y> limit_max <x> <y>` |
+| decode_nms_ellipse | `hm score_thres post_max x_step y_step x_min y_min limit_min <x> <y> limit_max <x> <y> ell_thresh ell_len ell_wid ell_min_speed ell_fallback_r`（清单 `verify/cases_ellipse.txt`） |
 | sparse_build | `k stride pad subm grid <H> <W> grid_out <Ho> <Wo> n_in <n> n_out <n> order sorted_yw pair_layout kv_major_sorted` |
 | sparse_subm / sparse_strided / sparse_chain | `k stride pad subm relu grid <H> <W> order sorted_yw` |
 | sparse_to_dense | `grid <H> <W> out_mode dense\|sparse` |
@@ -190,6 +249,7 @@ tol_rel 1e-04
 | `pillarize` | 点云 `(N,6)` | — | pillar blob（payload = voxels） |
 | `scatter` | pillar blob（payload = feat `[M][C]`） | — | `(C,H,W)`，H/W 取 `shape_out[2..3]` |
 | `decode_nms` | logits `(5,H,W)` | — | `u32 num` 后接 `f32[num][5]`（x,y,vx,vy,score） |
+| `decode_nms_ellipse` | logits `(5,H,W)` | — | 同 `decode_nms`；速度可为 NaN/Inf（异常速度用例，原样输出） |
 | `sparse_build` | `f32 (num,2)` 输入坐标（整数以 f32 存） | — | 见 §5.2：`out_coords.bin` / `num_per_loc.bin` / `pairs.bin` / `pair_off.bin` |
 | `sparse_subm` / `sparse_strided` / `sparse_chain` | `in.bin` feat `f32 (num,cin)`；`coords.bin` `u16 (num,2)` | `(cout,cin,3,3)` 后接 `b[cout]` | `out.bin f32 (numOut,cout)`；`out_coords.bin u16 (numOut,2)` |
 | `sparse_to_dense` | `in.bin f32 (num,C)`；`coords.bin u16 (num,2)` | — | `out_mode dense`：`(C,H,W)`；`out_mode sparse`：只存活跃行 `f32 (num,C)`，行序 = coords |
@@ -238,6 +298,30 @@ out_coords.bin  u16 (numOut,2)    # subm: 行序 = 输入行序; strided: 按 (y
 `sparse_to_dense` / `sparse_from_dense`：坐标 `u16 (num,2)` 与特征同序；
 `grid` 给稠密网格 `H W`；`sparse_to_dense` 的 `out_mode sparse` 只在活跃坐标处比特征。
 
+### 5.3 整网用例布局（`golden/net/`，第 4 步）
+
+由 `tools/export/nnc_export_net.py` 导出（复用 `nnc_export_golden.py` 的数据路径、BN 折叠与 hook，不改既有 301 用例）。
+
+```
+weights.bin                        # 所有折叠权重与 bias 拼成一个 f32 数组
+weights.meta                       # seg <name> <off> <cnt>          每段偏移/长度 (f32 元素)
+                                   # layer <name> <kind> <k> <s> <prepad> <pad> <relu> <cin> <cout> 0 0
+                                   # vfe_cin vfe_cout attn_d attn_f attn_ln_eps
+                                   # dec_hm dec_score_thres dec_post_max dec_x_step dec_y_step dec_x_min dec_y_min
+                                   # dec_limit_min <x> <y> dec_limit_max <x> <y>
+                                   # ell_thresh ell_len ell_wid ell_min_speed ell_fallback_r
+frame_<id>.pts.bin                 # 点云 (N,6) f32 = 范围掩膜前的 pts6 (C 侧 pillarize 自己过滤)
+frame_<id>.ref.bin                 # 关键节点参考拼接成一个 f32 数组
+frame_<id>.meta                    # frame / split / n_pts / tol_abs / tol_rel
+                                   # node <name> <off> <c> <h> <w>   节点在 ref.bin 中的偏移与形状
+                                   # shape_out 1 1 <n> 5 / n_dets <n>
+frame_<id>.det.bin                 # u32 num 后接 f32[num][5]: PyTorch 整网 + velocity_ellipse NMS 的检测框
+```
+
+对拍节点（16 个，按整网执行序）：`vfe_out attn_out scatter blk0 blk1 blk2 deblock0 deblock1 deblock2 concat
+head_shared head_trunk hm reg vel logits`。帧清单 `verify/cases_net.txt`：
+`frame <id> <split> <n_pts> <n_pillars>`。
+
 ## 6. 判定（SPEC §8）
 
 | 项 | 判定 |
@@ -250,18 +334,41 @@ out_coords.bin  u16 (numOut,2)    # subm: 行序 = 输入行序; strided: 按 (y
 | NEON vs ref（qemu） | 同上 |
 | `tol_abs < 0` | 只验 NaN / Inf 分类一致 |
 | `sparse_to_dense`（`out_mode sparse`）/ `sparse_from_dense` | 只在活跃坐标处逐元素比对（特征可能全零，活跃集按坐标表） |
+| `decode_nms_ellipse` | 检测框数量相等 + 同序逐项 `|d| <= 1e-5 + 1e-4*|ref|`；双方同为 NaN 或同号 Inf 视为相等 |
+| 整网 backbone 中间节点（`vfe_out`…`concat`，12 个） | `|d| <= 1e-5 + 1e-4*|ref|`（同逐层 golden） |
+| 整网 head 段（`head_shared`…`logits`，6 个） | `|d| <= 1e-4 + 1e-4*|ref|` |
+| 整网最终输出 | 检测框数量相等 + 同序逐项 `|d| <= 1e-5 + 1e-4*|ref|` |
+| 整网一次跑完 vs 分段跑 | logits 逐位相等 |
 
-报告 `verify/report_<arch>.txt`，每行 `算子 / 用例 / max_abs / 通过数 / PASS`，末行汇总。
+**整网 head 段容差的依据**：逐层 golden 的 `atol=1e-5` 对应单层舍入；整网端到端经 24 层卷积/BN 折叠/attention，
+舍入误差随深度累积（实测中间节点 max_abs 从 7e-7 单调增长到 head_trunk 的 1.3e-5，两个真实帧各有 1 个元素达
+1.2e-5 / 1.7e-5）。head 输出值域为 hm ~10、vel ~18，`atol=1e-4` 是 1e-5~1e-2 的相对量，远小于 score 阈值 0.2
+的任何判定边界；最终一致性由 NMS 后检测框逐项匹配兜底（沿用逐层容差，实测最大偏差 1.5e-5）。
 
-## 7. 构建
+报告：`verify/report_<arch>.txt`（301 逐层），`verify/report_net_<arch>.txt`（整网各节），
+每行 `节 / 用例 / 说明 / PASS|FAIL`，末行汇总。
+
+## 7. 构建与验证
 
 ```
-make ARCH=x86_64              # build/x86_64/{libnnc.a, nnc_test, nnc_bench}
+make ARCH=x86_64              # build/x86_64/{libnnc.a, nnc_test, nnc_bench, nnc_net_test}
 make ARCH=aarch64             # build/aarch64/
-make ARCH=x86_64 run          # -> verify/report_x86_64.txt
+make ARCH=x86_64 run          # -> verify/report_x86_64.txt            (301 逐层对拍)
 make ARCH=aarch64 run         # qemu-aarch64-static -cpu cortex-a53 -L <sysroot>
+make ARCH=x86_64 runnet       # -> verify/report_net_x86_64.txt         (整网对拍, 全部帧)
+make ARCH=aarch64 runnet      # 同上, qemu; 默认只跑前 3 帧 (NET_FRAMES=3, 其余各节全跑)
 make ARCH=aarch64 scan        # 禁用指令扫描 (只扫本库产物)
+make ARCH=<arch> noalloc      # nm 确认 libnnc.a 不引用 malloc/free/calloc/realloc
+make check                    # 一条命令全量: 双架构净构建(零告警) + 301 + NEON 92 + scan + noalloc + 整网
 ```
+
+`make check`（`verify/run_check.sh`）任一步失败即非零退出，约 2 分钟。实测结果（2026-12-07）：
+x86_64 净构建零告警、301/301/0 SKIP、整网 137/137；aarch64（qemu cortex-a53）净构建零告警、301/301、
+NEON vs ref 92/92、指令扫描零命中、无动态内存分配、整网 117/117。
+
+**复跑整网对拍**（改了库代码后）：`cd tracker/nn_com && make check`。
+**重导 golden**（换了 ckpt 或数据）：`python tools/export/nnc_export_net.py --ckpt <best.pth>`
+（在仓库根目录执行，约 7 s；须先装好 pcdet 的编译产物与 spconv）。
 
 `src/ref` 全部 `-ffp-contract=off`；`src/neon` 保持默认。aarch64 flags 额外带
 `-mno-outline-atomics -mbranch-protection=none`（GCC 12 拼写，见 `nn_com.mak` 注释）。

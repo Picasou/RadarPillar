@@ -93,6 +93,17 @@ u8_t nnc_add(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* a, const Nnc_Tensor_t* b, Nnc_T
 u8_t nnc_decode_nms(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* logits, const Nnc_DecodeParam_t* p,
                     Nnc_Det_t* dets, u32_t* detNum);
 
+/* nnc_decode_nms_ellipse: sigmoid → 分数阈值 → 范围掩膜 → velocity_ellipse NMS, classless
+ * 输入   logits (hm+4,H,W): hm(1) reg_dx reg_dy vel_vx vel_vy
+ * 输出   dets (NNC_MAX_DETS) 与 *detNum, 按分数降序
+ * 权重   p->base 同 circle; p->ellThres/ellLen/ellWid/minSpeed/fallbackR 为椭圆参数
+ * 约束   胜者速度 < minSpeed 或非有限时回退圆 (dist^2 <= fallbackR^2); 否则沿胜者速度方向
+ *        归一化马氏距离平方 (u/(ellLen/2))^2 + (v/(ellWid/2))^2 <= ellThres 抑制; 保留前 postMax 个
+ * 精度   FP32 候选与排序 (同分 cell 降序, 对应 argsort()[::-1]); 椭圆归一化用 double 累加
+ * 依据   golden/decode_nms_ellipse/<case>.meta、pcdet centernet_utils.velocity_ellipse_nms */
+u8_t nnc_decode_nms_ellipse(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* logits, const Nnc_EllipseParam_t* p,
+                            Nnc_Det_t* dets, u32_t* detNum);
+
 /* nnc_sparse_build: 稀疏坐标 → 规范行序 + 每个 kernel offset 的 (in_idx,out_idx) 规则表
  * 输入   coords (num,2) u16 x/y, 行序任意, 不允许重复坐标
  * 输出   rule->outCoords (numOut,2) 按 (y*Wout+x) 升序; numPerLoc[9]; pair (kv 主序); pairOff[10]
