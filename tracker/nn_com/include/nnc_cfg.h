@@ -30,14 +30,17 @@ extern "C"
 #define NNC_MAX_CELLS           (NNC_GRID_Y * NNC_GRID_X)
 #define NNC_MAX_GRID_X          (NNC_GRID_X)     // 200: 单支 W
 #define NNC_MAX_GRID_Y          (120u)           // near H=120 为各支最大 y 向格数
-#define NNC_MAX_PILLARS_DEFAULT (3096u)
+/* 柱数上限: 编译期只留绝对上限 (校验用), 实际容量由 pack pillar 行的 maxPillars
+ * (缺省 NNC_MAX_PILLARS_DEFAULT=512) 运行时给定, ctx 的 pillar/pair 等按其申请 */
+#define NNC_MAX_PILLARS_COMPILE (3096u)
+#define NNC_MAX_PILLARS_DEFAULT (512u)
+/* 兼容宏: 直调算子/旧测试仍引用 NNC_MAX_PILLARS 处取编译期上限 */
+#ifndef NNC_MAX_PILLARS
+#define NNC_MAX_PILLARS         (NNC_MAX_PILLARS_COMPILE)
+#endif
 /* 默认几何宏 (单支旧包兼容): 与 <支的 grid> 对齐 */
 #define NNC_SPATIAL_H_DEFAULT   (NNC_GRID_Y)
 #define NNC_SPATIAL_W_DEFAULT   (NNC_GRID_X)
-
-#ifndef NNC_MAX_PILLARS
-#define NNC_MAX_PILLARS         (3096u)
-#endif
 
 /* VFE, 柱中心 = voxel/2 + pcr_min */
 #define NNC_VFE_IN              (12u)
@@ -49,6 +52,11 @@ extern "C"
 /* attention */
 #define NNC_ATTN_D              (32u)
 #define NNC_ATTN_F              (32u)
+/* attention 行数上限: 目标数据集真实帧柱数最大 409, 取 512;
+ * 注意仍小于柱数编译期上限, 柱数超过时 attention 拒绝 (见 docs/API.md 容量限制) */
+#ifndef NNC_ATTN_MAX_M
+#define NNC_ATTN_MAX_M          (512u)
+#endif
 #define NNC_ATTN_SCALE          (0.17677669529663687f)
 #define NNC_ATTN_LN_EPS         (1e-5f)
 #define NNC_GELU_C              (0.70710678118f)
@@ -66,7 +74,8 @@ extern "C"
 #define NNC_SPARSE_CELL_MAX     (NNC_MAX_CELLS)
 #define NNC_SPARSE_EMPTY        (0xFFFFu)
 /* 稀疏张量行数上限: pillarize 最多 NNC_MAX_PILLARS 行, stride-2 每行最多映射到 1 个输出格,
- * 且输出活跃格数不会超过输入格数, 故各稀疏层行数均 <= NNC_MAX_PILLARS */
+ * 且输出活跃格数不会超过输入格数, 故各稀疏层行数均 <= NNC_MAX_PILLARS.
+ * 运行期实际行容量 = ctx->sparseRows (pack maxPillars), 此处为编译期绝对上限 */
 #define NNC_SPARSE_ROWS_MAX     (NNC_MAX_PILLARS)
 /* 规则表 pair 数上限: subm 每个 kv 最多 num 对; strided 每个输入格 9 个 offset 各至多 1 对 */
 #define NNC_SPARSE_PAIR_MAX     (9u * NNC_SPARSE_ROWS_MAX)
@@ -94,11 +103,6 @@ extern "C"
 #define NNC_ELLIPSE_FALLBACK_R  (1.f)
 
 /* 工作区容量 */
-/* attention 行数上限: 目标数据集真实帧柱数最大 409, 取 512;
- * 注意仍小于 NNC_MAX_PILLARS, 柱数超过时 attention 拒绝 (见 docs/API.md 容量限制) */
-#ifndef NNC_ATTN_MAX_M
-#define NNC_ATTN_MAX_M          (512u)
-#endif
 #define NNC_IM2COL_ROWS         (1u)
 #define NNC_IM2COL_COLS         (64u)
 #define NNC_IM2COL_CIN_MAX      (192u)

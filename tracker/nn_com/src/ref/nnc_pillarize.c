@@ -55,7 +55,7 @@ u8_t nnc_pillarize(Nnc_Ctx_t* ctx, const f32_t* pts, u32_t num,
 
         if (idx < 0)
         {
-            if (*pillarNum >= NNC_MAX_PILLARS)
+            if (*pillarNum >= ctx->maxPillars)
             {
                 continue;  // 超上限丢弃
             }

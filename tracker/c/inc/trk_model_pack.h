@@ -154,6 +154,7 @@ typedef struct
 typedef struct
 {
     u32_t gridX, gridY, maxPts;
+    u32_t maxPillars;   // 柱数上限 (pillar 行第 14 字段, 缺省 NNC_MAX_PILLARS_DEFAULT)
     f32_t voxel[3], pcr[6];
     u8_t present;
 } Trk_PillarDesc_t;
@@ -163,6 +164,7 @@ typedef struct
 typedef struct
 {
     u32_t gridW, gridH, maxPts;
+    u32_t maxPillars;   // 柱数上限 (geometry 行第 14 字段, 缺省 NNC_MAX_PILLARS_DEFAULT)
     f32_t voxel[3], pcr[6];
     u8_t present;
 } Trk_GeoDesc_t;

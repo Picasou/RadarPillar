@@ -258,25 +258,29 @@ typedef struct
     Nnc_OpEntry_t ops[NNC_MAX_OPS];
     Nnc_Params_t param;
     Nnc_Tensor_t buf[NNC_NUM_BUF];
-    Nnc_Pillar_t pillar[NNC_MAX_PILLARS] NNC_ALIGNED;
+    /* 阶段共享区 (统一内存池租户): 指针由 nnc_stage_bind 按运行期容量绑定,
+     * 逐帧重新生成、帧间无依赖; 容量字段为绑定时的行/格上限 */
+    Nnc_Pillar_t* pillar;              // [maxPillars]
     u32_t pillarNum;
-    Nnc_Det_t det[NNC_MAX_DETS];
-    u32_t detNum;
-    s32_t cellToPillar[NNC_MAX_CELLS] NNC_ALIGNED;
-    // 阶段 scratch 已拆为 Nnc_Workspace_t 指针视图: 不再内嵌全量数组, 每核只绑定必需区间
-    Nnc_Cand_t cand[NNC_MAX_CANDS] NNC_ALIGNED;
-    u16_t sparseMapIn[NNC_SPARSE_CELL_MAX] NNC_ALIGNED;    // 格 → 输入行号+1 / 排序行号+1
-    u16_t sparseMapOut[NNC_SPARSE_CELL_MAX] NNC_ALIGNED;   // 格 → 输出行号+1
-    /* 稀疏调度层间缓冲: 坐标双缓冲交替 (strided 边算边读入坐标, 入/出不能同块) */
-    Nnc_Tensor_t sparseCoord[2] NNC_ALIGNED;   // [sel] = 当前层输入坐标, [sel^1] = 输出坐标
-    u16_t sparseCoordBuf[2][NNC_SPARSE_ROWS_MAX * 2u] NNC_ALIGNED;
+    u32_t maxPillars;                  // 运行期柱上限 (pack pillar 行 maxPillars, 缺省 512)
+    u32_t stageCells;                  // 阶段区格数上限 (多支取 max gridX*gridY; bind 时定, geo 变不改)
+    s32_t* cellToPillar;               // [stageCells] 格 → 柱号+0/-1 (pillarize 写, decode 前弃)
+    u16_t* sparseMapIn;                // [stageCells] 格 → 输入行号+1 (稀疏层间复用)
+    u16_t* sparseMapOut;               // [stageCells] 格 → 输出行号+1
+    Nnc_Tensor_t sparseCoord[2];       // [sel] = 当前层输入坐标, [sel^1] = 输出坐标 (视图)
+    u16_t* sparseCoordBuf[2];          // [2][sparseRows*2] 坐标双缓冲 (strided 边算边读)
     u32_t sparseNumPerLoc[9] NNC_ALIGNED;
-    u32_t sparsePair[NNC_SPARSE_PAIR_MAX * 2u] NNC_ALIGNED;
+    u32_t* sparsePair;                 // [sparsePairCap*2] kv 主序
+    u32_t sparsePairCap;               // 运行期 pair 容量 = 9*sparseRows
     u32_t sparsePairOff[10] NNC_ALIGNED;
+    u32_t sparseRows;                  // 运行期稀疏行容量 (= maxPillars)
     u8_t sparseSel;          // 0/1: 当前层坐标输出缓冲选择, 每个稀疏层后翻转
     u8_t sparseHasCoord;     // 1: sparseCoordBuf[sel^1] 内有可继承的前序层坐标
     u32_t sparseNum;         // 可继承的前序层行数, 继承时须与特征行数一致
-    u8_t suppressed[NNC_MAX_CANDS] NNC_ALIGNED;  // NMS 抑制标记, 移出栈避免 4 KB 栈占用
+    Nnc_Det_t det[NNC_MAX_DETS];
+    u32_t detNum;
+    Nnc_Cand_t* cand;                  // [NNC_MAX_CANDS] decode 候选
+    u8_t* suppressed;                  // [NNC_MAX_CANDS] NMS 抑制标记
     // 工作区视图: 共享 attention 区 + 本核阶段 scratch/tile; 多核各线程绑定各自视图
     Nnc_Workspace_t ws;
     // 测试侧逐 op 观察钩子: 生产不设置 (NULL 时零开销), 中间张量只写测试文件不常驻
@@ -287,6 +291,11 @@ typedef struct
 /*____________________ interface ______________________*/
 void nnc_init(Nnc_Ctx_t* ctx);
 u8_t nnc_net_run(Nnc_Ctx_t* ctx);
+
+// 阶段共享区规划与绑定: 返回所需字节数 (按 ctx->maxPillars 与 geo 网格), bind 落指针视图.
+// 与工作区 (attention/conv tile) 互不重叠, 由调用方统一排布进一块内存.
+size_t nnc_stage_bytes(const Nnc_Ctx_t* ctx);
+u8_t nnc_stage_bind(Nnc_Ctx_t* ctx, void* base);
 
 // 几何: 填编译期默认 (单支 200x80) / 按 pillar+pcr 参数填并校验容量 / 拷贝
 void nnc_geo_default(Nnc_Geo_t* geo);

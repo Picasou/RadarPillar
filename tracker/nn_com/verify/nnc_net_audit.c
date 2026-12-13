@@ -39,9 +39,14 @@ u32_t net_test_audit(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
     audit_row(sum, "ops[]", sizeof(probe.ops), total);
     audit_row(sum, "param (conv+vfe+attn+dec+ell+sparse)", sizeof(probe.param), total);
     audit_row(sum, "buf[16]", sizeof(probe.buf), total);
-    audit_row(sum, "pillar[3096]", sizeof(probe.pillar), total);
-    audit_row(sum, "det+cand", sizeof(probe.det) + sizeof(probe.cand), total);
-    audit_row(sum, "cellToPillar", sizeof(probe.cellToPillar), total);
+    audit_row(sum, "det", sizeof(probe.det), total);
+    // 阶段共享区不再内嵌: pillar/map/pair/cand 全部为指针, 按运行期 maxPillars 排布
+    memset(&probe, 0, sizeof(probe));
+    probe.maxPillars = NNC_MAX_PILLARS;
+    nnc_geo_default(&probe.geo);
+    audit_row(sum, "阶段共享区(std harness 上限)", nnc_stage_bytes(&probe), total);
+    probe.maxPillars = NNC_MAX_PILLARS_DEFAULT;
+    audit_row(sum, "阶段共享区(pack 缺省 512)", nnc_stage_bytes(&probe), total);
     // 阶段 scratch 不再内嵌: 共享 attention 一份, 每核 stage union + 量化 tile
     memset(&probe, 0, sizeof(probe));
     probe.ws.capacity = 11264u;   // standalone 标准 tile 计划 (64/8/64)
@@ -50,11 +55,6 @@ u32_t net_test_audit(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
     probe.ws.reduction = 64u;
     audit_row(sum, "工作区-共享(attention)", nnc_workspace_shared_bytes(&probe), total);
     audit_row(sum, "工作区-每核(stage union+tile)", nnc_workspace_core_bytes(&probe), total);
-    audit_row(sum, "sparseMapIn/Out", sizeof(probe.sparseMapIn) + sizeof(probe.sparseMapOut), total);
-    audit_row(sum, "sparse 坐标双缓冲", sizeof(probe.sparseCoordBuf), total);
-    audit_row(sum, "sparse 规则表 (pair+off+npl)", sizeof(probe.sparsePair) + sizeof(probe.sparsePairOff) +
-                                                    sizeof(probe.sparseNumPerLoc), total);
-    audit_row(sum, "suppressed", sizeof(probe.suppressed), total);
 
     // ---- 最坏情况工作区够不够 (编译期常量关系)
     audit_check(sum, "attn_max_m_note", 1,
@@ -65,11 +65,11 @@ u32_t net_test_audit(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
                 "最大层 cin*k*k=1728 <= im2col 行容量 %u",
                 (u32_t)(NNC_IM2COL_CIN_MAX * NNC_IM2COL_K_MAX * NNC_IM2COL_K_MAX));
     audit_check(sum, "sparse_rows_ge_pillars", (NNC_SPARSE_ROWS_MAX >= NNC_MAX_PILLARS) ? 1 : 0,
-                "NNC_SPARSE_ROWS_MAX=%u >= NNC_MAX_PILLARS=%u", (u32_t)NNC_SPARSE_ROWS_MAX,
+                "NNC_SPARSE_ROWS_MAX=%u >= NNC_MAX_PILLARS=%u (编译期上限)", (u32_t)NNC_SPARSE_ROWS_MAX,
                 (u32_t)NNC_MAX_PILLARS);
     audit_check(sum, "sparse_pair_cap",
                 (NNC_SPARSE_PAIR_MAX == (9u * NNC_SPARSE_ROWS_MAX)) ? 1 : 0,
-                "规则表 pair 容量 = 9*%u = %u", (u32_t)NNC_SPARSE_ROWS_MAX, (u32_t)NNC_SPARSE_PAIR_MAX);
+                "规则表 pair 容量 = 9*%u = %u (编译期上限)", (u32_t)NNC_SPARSE_ROWS_MAX, (u32_t)NNC_SPARSE_PAIR_MAX);
     audit_check(sum, "sparse_cell_cap",
                 (NNC_SPARSE_CELL_MAX == (NNC_GRID_Y * NNC_GRID_X)) ? 1 : 0,
                 "格映射 %u 格 = 80x200", (u32_t)NNC_SPARSE_CELL_MAX);

@@ -6,6 +6,16 @@
 
 #define WS_ALIGN 64u
 #define WS_ALIGNU(v) (((v) + (WS_ALIGN - 1u)) & ~(size_t)(WS_ALIGN - 1u))
+/* standalone harness 的阶段共享区: 编译期上限 (旧 3096 柱 / 200x80 格) 的静态布局 */
+#define WS_STAGE_STD_BYTES                                                                        \
+    (WS_ALIGNU(sizeof(Nnc_Pillar_t) * (size_t)NNC_MAX_PILLARS) +                                  \
+     WS_ALIGNU(sizeof(s32_t) * (size_t)NNC_MAX_CELLS) +                                           \
+     WS_ALIGNU(sizeof(u16_t) * (size_t)NNC_MAX_CELLS) * 2u +                                      \
+     WS_ALIGNU(sizeof(u16_t) * 2u * (size_t)NNC_MAX_PILLARS) * 2u +                               \
+     WS_ALIGNU(sizeof(u32_t) * 2u * 9u * (size_t)NNC_MAX_PILLARS) +                               \
+     WS_ALIGNU(sizeof(Nnc_Cand_t) * (size_t)NNC_MAX_CANDS) +                                      \
+     WS_ALIGNU((size_t)NNC_MAX_CANDS))
+#define NNC_STAGE_STD_BYTES WS_STAGE_STD_BYTES
 #define WS_ATTN_SHARED_BYTES                                                                      \
     (WS_ALIGNU(sizeof(f32_t) * (NNC_ATTN_MAX_M * 3u * NNC_ATTN_D)) +                              \
      WS_ALIGNU(sizeof(f32_t) * (NNC_ATTN_D * NNC_ATTN_MAX_M)) +                                   \
@@ -188,6 +198,7 @@ u8_t nnc_workspace_bind_core(Nnc_Ctx_t* ctx, Nnc_Workspace_t* ws, void* base)
 void nnc_init_std(Nnc_Ctx_t* ctx)
 {
     static NNC_ALIGNED u8_t arena[WS_ATTN_SHARED_BYTES + WS_CONV_BYTES + WS_STD_TILE_BYTES];
+    static NNC_ALIGNED u8_t stage[NNC_STAGE_STD_BYTES];
     size_t coreBytes = WS_CONV_BYTES + WS_STD_TILE_BYTES;
 
     if (WS_VFE_BYTES + WS_STD_TILE_BYTES > coreBytes)
@@ -206,4 +217,7 @@ void nnc_init_std(Nnc_Ctx_t* ctx)
     ctx->ws.capacity = WS_STD_TILE_BYTES;
     (void)nnc_workspace_bind_shared(ctx, arena);
     (void)nnc_workspace_bind_core(ctx, &ctx->ws, arena + WS_ATTN_SHARED_BYTES);
+    // standalone 按编译期上限 (旧 3096 柱 / 200x80 格) 绑定阶段共享区, 行为与改造前一致
+    ctx->maxPillars = NNC_MAX_PILLARS;
+    (void)nnc_stage_bind(ctx, stage);
 }

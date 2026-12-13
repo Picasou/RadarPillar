@@ -4,6 +4,7 @@
 
 #include "trk_api.h"
 #include "trk_cfg.h"
+#include "trk_model_pack.h"
 #include "nnc_cfg.h"
 
 // API 边界测试: 单核约束 / 后端白名单 / 空指针 / 未初始化调用
@@ -18,6 +19,26 @@ static void check(int cond, const char* what)
         gFail++;
         printf("  FAIL %s\n", what);
     }
+}
+
+// 容量 Fault 用例的点数: 柱数上限已进 pack 配置 (pillar 行 maxPillars, 缺省 512),
+// attention 行上限 NNC_ATTN_MAX_M 须小于柱上限才可能触发; 点数取 min(maxPillars, attn)+1,
+// 两者相等时 (如缺省 512 = attn 512) 无法触发容量 Fault, 跳过该用例
+static u32_t capCasePoints(const char* modelDir, u32_t* n)
+{
+    Trk_ModelPack_t pk;
+    u32_t cap;
+
+    memset(&pk, 0, sizeof(pk));
+    if (!Trk_ModelPackLoad(modelDir, &pk))
+    {
+        return FALSE;
+    }
+    cap = (pk.geo.present && pk.geo.maxPillars) ? pk.geo.maxPillars : NNC_MAX_PILLARS;
+    Trk_ModelPackRelease(&pk);
+    *n = ((cap <= NNC_ATTN_MAX_M) || (NNC_ATTN_MAX_M >= cap)) ? 0u
+                                                              : (NNC_ATTN_MAX_M + 1u);
+    return TRUE;
 }
 
 int main(int argc, char** argv)
@@ -85,22 +106,33 @@ int main(int argc, char** argv)
             in.detNum = 1u;
             check(Trk_Step(&in, &out) == TRK_ERROR, "有点数但空点指针必须 ERROR");
             in.detNum = 0u;
-            // (NNC_ATTN_MAX_M + 1u) 个分离柱触发模型容量 Fault, 不能以零检测返回 OK
+            // 柱数超 attention 上限触发模型容量 Fault, 不能以零检测返回 OK;
+            // 柱上限进 pack 配置后, maxPillars <= attn 上限的包无法触发 (跳过)
             {
-                static Trk_Det_t points[(NNC_ATTN_MAX_M + 1u)];
-                u32_t k;
-                for (k = 0u; k < (NNC_ATTN_MAX_M + 1u); k++)
+                u32_t nCap = 0u;
+                u8_t hasCap = capCasePoints(modelDir, &nCap);
+
+                if (hasCap && (nCap > 0u))
                 {
-                    double x = 10.25 + (double)(k % 100u);
-                    double y = -18.0 + (double)(k / 100u) * 3.0;
-                    points[k].range_cm = (s32_t)lround(sqrt(x*x + y*y) * 100.0);
-                    points[k].azimuth_cdeg = (s16_t)lround(atan2(y,x) * 18000.0 / 3.141592653589793);
+                    static Trk_Det_t points[NNC_MAX_PILLARS];
+                    u32_t k;
+                    for (k = 0u; k < nCap; k++)
+                    {
+                        double x = 10.25 + (double)(k % 100u);
+                        double y = -18.0 + (double)(k / 100u) * 3.0;
+                        points[k].range_cm = (s32_t)lround(sqrt(x*x + y*y) * 100.0);
+                        points[k].azimuth_cdeg = (s16_t)lround(atan2(y,x) * 18000.0 / 3.141592653589793);
+                    }
+                    in.dets = points;
+                    in.detNum = nCap;
+                    check(Trk_Step(&in, &out) == TRK_ERROR, "容量Fault传播为TRK_ERROR");
+                    in.detNum = 1u;
+                    check(Trk_Step(&in, &out) == TRK_OK, "Fault后下一帧恢复");
                 }
-                in.dets = points;
-                in.detNum = (NNC_ATTN_MAX_M + 1u);
-                check(Trk_Step(&in, &out) == TRK_ERROR, "容量Fault传播为TRK_ERROR");
-                in.detNum = 1u;
-                check(Trk_Step(&in, &out) == TRK_OK, "Fault后下一帧恢复");
+                else
+                {
+                    printf("  SKIP 容量Fault用例: maxPillars <= attention 上限, 无法触发\n");
+                }
             }
         }
     }

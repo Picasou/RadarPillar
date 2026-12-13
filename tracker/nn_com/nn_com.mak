@@ -91,6 +91,7 @@ NNC_SOURCES = \
     src/ref/nnc_conv2d_quant.c \
     src/ref/nnc_net_run.c \
     src/ref/nnc_workspace.c \
+    src/ref/nnc_stage.c \
     src/neon/nnc_gemm_neon.c \
     src/neon/nnc_conv2d_neon.c \
     src/neon/nnc_convtranspose2d_neon.c \

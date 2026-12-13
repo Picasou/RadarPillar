@@ -436,7 +436,8 @@ static u8_t pkParseCfg(const char* path, Trk_ModelPack_t* p)
             p->extended = 1u;
             ok = TRUE;
         }
-        else if ((strcmp(t[0], "pillar") == 0) && (n == 13u) && pkNums(t, 1u, 2u, v) && pkU(t[12], &v[2], 10))
+        else if ((strcmp(t[0], "pillar") == 0) && ((n == 13u) || (n == 14u)) &&
+                 pkNums(t, 1u, 2u, v) && pkU(t[12], &v[2], 10))
         {
             if (p->pillar.present)
             {
@@ -446,6 +447,20 @@ static u8_t pkParseCfg(const char* path, Trk_ModelPack_t* p)
             p->pillar.gridX = v[0];
             p->pillar.gridY = v[1];
             p->pillar.maxPts = v[2];
+            // 第 14 字段 maxPillars 可选: 缺省 512; 0 与超编译期上限都拒绝
+            if (n == 14u)
+            {
+                if (!pkU(t[13], &p->pillar.maxPillars, 10) ||
+                    (p->pillar.maxPillars == 0u) ||
+                    (p->pillar.maxPillars > NNC_MAX_PILLARS))
+                {
+                    break;
+                }
+            }
+            else
+            {
+                p->pillar.maxPillars = NNC_MAX_PILLARS_DEFAULT;
+            }
             for (j = 0u; j < 9u; j++)
             {
                 f64_t d;
@@ -465,10 +480,12 @@ static u8_t pkParseCfg(const char* path, Trk_ModelPack_t* p)
             p->extended = 1u;
             ok = TRUE;
         }
-        else if ((strcmp(t[0], "geometry") == 0) && (n == 13u) && pkNums(t, 1u, 3u, v))
+        else if ((strcmp(t[0], "geometry") == 0) && ((n == 13u) || (n == 14u)) &&
+                 pkNums(t, 1u, 3u, v))
         {
-            // geometry <gridH> <gridW> <maxPts> <voxelX> <voxelY> <voxelZ> <pcr0..5>
+            // geometry <gridH> <gridW> <maxPts> <voxelX> <voxelY> <voxelZ> <pcr0..5> [maxPillars]
             // gridH = y 向格数 (scatter H), gridW = x 向格数 (scatter W)
+            // 第 14 字段 maxPillars 可选: 缺省 512 (与 pillar 行同语义, 两行同给须一致)
             if (p->geometry.present)
             {
                 break;
@@ -477,6 +494,19 @@ static u8_t pkParseCfg(const char* path, Trk_ModelPack_t* p)
             p->geometry.gridH = v[0];
             p->geometry.gridW = v[1];
             p->geometry.maxPts = v[2];
+            if (n == 14u)
+            {
+                if (!pkU(t[13], &p->geometry.maxPillars, 10) ||
+                    (p->geometry.maxPillars == 0u) ||
+                    (p->geometry.maxPillars > NNC_MAX_PILLARS))
+                {
+                    break;
+                }
+            }
+            else
+            {
+                p->geometry.maxPillars = NNC_MAX_PILLARS_DEFAULT;
+            }
             for (j = 0u; j < 9u; j++)
             {
                 f64_t d;
@@ -759,15 +789,19 @@ static u8_t pkGeomResolve(Trk_ModelPack_t* p)
         g.gridW = p->pillar.gridX;
         g.gridH = p->pillar.gridY;
         g.maxPts = p->pillar.maxPts;
+        g.maxPillars = p->pillar.maxPillars;
         memcpy(g.voxel, p->pillar.voxel, sizeof(g.voxel));
         memcpy(g.pcr, p->pillar.pcr, sizeof(g.pcr));
         g.present = 1u;
     }
     else
     {
+        // legacy 旧包: 保持历史行为 (柱上限 = 编译期 3096, 容量 Fault 可触发);
+        // 新导出扩展包的 pillar/geometry 行不写 maxPillars 时才落缺省 512
         g.gridW = NNC_GRID_X;
         g.gridH = NNC_GRID_Y;
         g.maxPts = NNC_MAX_PTS_PILLAR;
+        g.maxPillars = NNC_MAX_PILLARS;
         memcpy(g.voxel, vx, sizeof(g.voxel));
         memcpy(g.pcr, pc, sizeof(g.pcr));
         g.present = 1u;
@@ -777,15 +811,17 @@ static u8_t pkGeomResolve(Trk_ModelPack_t* p)
     {
         if ((p->pillar.gridX != g.gridW) || (p->pillar.gridY != g.gridH) ||
             (p->pillar.maxPts != g.maxPts) ||
+            (p->pillar.maxPillars != p->geometry.maxPillars) ||
             (memcmp(p->pillar.voxel, g.voxel, sizeof(g.voxel)) != 0) ||
             (memcmp(p->pillar.pcr, g.pcr, sizeof(g.pcr)) != 0))
         {
             return FALSE;
         }
     }
-    // 静态容量: 网格不超过编译期 cell 上限与单轴上限
+    // 静态容量: 网格不超过编译期 cell 上限与单轴上限; 柱上限不超编译期绝对上限
     if (!g.gridW || !g.gridH || (g.gridW > NNC_MAX_GRID_X) || (g.gridH > NNC_MAX_GRID_Y) ||
-        ((u64_t)g.gridW * g.gridH > NNC_MAX_CELLS) || !g.maxPts || (g.maxPts > NNC_MAX_PTS_PILLAR))
+        ((u64_t)g.gridW * g.gridH > NNC_MAX_CELLS) || !g.maxPts || (g.maxPts > NNC_MAX_PTS_PILLAR) ||
+        !g.maxPillars || (g.maxPillars > NNC_MAX_PILLARS))
     {
         return FALSE;
     }

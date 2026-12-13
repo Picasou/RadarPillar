@@ -121,7 +121,7 @@ static u32_t rb_pillarize(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
     nnc_init_std(ctx);
     RB_CASE("pillarize_too_many", nnc_pillarize(ctx, one, 65537u, rbPillar, &num) == FALSE,
             "num > 65536 返回 FALSE");
-    // 柱数超上限: 3300 个独占格的点, 结果被截到 NNC_MAX_PILLARS 且返回 TRUE
+    // 柱数超上限: 3300 个独占格的点, 结果被截到编译期上限 NNC_MAX_PILLARS 且返回 TRUE
     {
         u32_t i;
         f32_t* pts = (f32_t*)net_alloc64(sizeof(f32_t) * 6u * 3300u);

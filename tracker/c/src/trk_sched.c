@@ -728,7 +728,8 @@ static u8_t schedOpRun(Nnc_Ctx_t* ctx, const Nnc_OpEntry_t* e)
             p = &ctx->param.vfe[e->param];
             if ((in0 == NULL) || (out == NULL) || (out->data == NULL) ||
                 (out->c != p->cout) ||
-                ((u64_t)ctx->pillarNum * (u64_t)out->c > schedCap(out)))
+                ((u64_t)ctx->pillarNum * (u64_t)out->c > schedCap(out)) ||
+                (ctx->pillarNum > NNC_ATTN_MAX_M))
             {
                 return FALSE;
             }

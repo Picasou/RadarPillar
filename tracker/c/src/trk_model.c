@@ -3,37 +3,51 @@
 #include <stdlib.h>
 #include <limits.h>
 
-// 模型适配: pack → 独立持有的 tensor 内存 → logits; 后处理由专门应用层显式调用
+// 模型适配: pack → 统一内存池 (激活 + 阶段共享区按生命周期排布) → logits; 后处理由专门应用层显式调用
 // 三分支按分支名顺序串行执行, 两种内存模式 (Trk_ModelSetReuse / TRK_MODEL_REUSE):
-//   复用 (默认): 三支共用一个 Nnc_Ctx_t、一块激活区、一份工作区、一份权重 (权重 SHA 相同才共享)
-//   不复用:     每支各持 ctx/激活区/工作区/权重, 与接入三分支时的行为逐字节一致
-// 激活区 (act): v2 包 = 该支 arena (前后 64B canary); legacy/扩展包 = 逐 buf 64B 切分 (buf0 输入区).
+//   复用 (默认): 三支共用一个 Nnc_Ctx_t、一块统一内存池、一份工作区、一份权重 (权重 SHA 相同才共享)
+//   不复用:     每支各持 ctx/池/工作区/权重, 与三支各持的旧行为逐字节一致
+// 统一池 (act) 按 liveness 逐 buf 生命周期排布: buf 视图指向池内偏移, 不重叠但跨段复用;
+// 阶段共享区 (stage): pillar/map/pair/cand 等七块逐帧中间量, 由 nnc_stage_bind 落指针.
 // 单支 API (Trk_ModelOpen/Execute/Run/InputBuf/Context) 只操作实例 0, 保持旧行为不变
-#define MDL_CAP_FEAT (NNC_MAX_PILLARS * NNC_VFE_OUT)
 #define MDL_CAP_SCATTER (NNC_SPATIAL_C * NNC_SPATIAL_H_DEFAULT * NNC_SPATIAL_W_DEFAULT)
-static const u32_t mdlCap[NNC_NUM_BUF] = {
-    65535u * 6u, MDL_CAP_FEAT, MDL_CAP_SCATTER, 256000u, 256000u, 256000u, 64000u, 64000u,
-    16000u,      16000u,       256000u,         256000u, 256000u, 768000u, 20000u, 256000u};
 static const u32_t mdlAttnWant[12] = {3072u, 96u, 1024u, 32u, 32u, 32u, 1024u, 32u, 1024u, 32u, 32u, 32u};
 
-// 单个分支实例: 只持指针与描述; ctx/激活区/工作区物理块在 Open 阶段按复用模式统一分配
+// 单个分支实例: 只持指针与描述; ctx/池/工作区物理块在 Open 阶段按复用模式统一分配
 typedef struct
 {
     Nnc_Ctx_t* ctx;         // 运行上下文 (复用模式下三支指向同一实例)
     Trk_ModelPack_t pack;
-    void* owned[NNC_NUM_BUF];   // legacy/扩展包: 逐 buf 视图 (指向 act 内切分)
-    u8_t* act;              // 本支激活区视图 (v2 含前后 canary, 指向块起点)
-    u32_t actBytes;         // 本支所需字节 (v2 = arenaBytes; 扩展包 = 逐 buf 切分和)
+    void* owned[NNC_NUM_BUF];   // legacy/扩展包: 逐 buf 视图 (指向池内生命周期切分)
+    u32_t actOff[NNC_NUM_BUF];  // 生命周期排布: buf 视图在池内字节偏移
+    u8_t* act;              // 本支激活池视图 (v2 含前后 canary, 指向块起点)
+    u32_t actBytes;         // 本支所需字节 (v2 = arenaBytes; 扩展包 = 生命周期切分深)
     u32_t actCap;           // 底层块容量 (>= actBytes + 2 canary)
+    u8_t* stage;            // 本支阶段共享区 (pillar/map/pair/cand 等中间量)
+    u32_t stageBytes;
     void* wsMem;            // 阶段 scratch + 本核 tile 的共享/单核工作区
     u32_t wsBytes;
-    u8_t ownsCtx, ownsAct, ownsWs;   // 复用模式下仅首支置位, 关闭时逐支回收
+    u8_t ownsCtx, ownsAct, ownsWs, ownsStage;   // 复用模式下仅首支置位, 关闭时逐支回收
     u8_t weightsBorrowed;   // 1: pack.weights 指向首支共享块, 释放时不得 free
     u8_t loaded, post;
     u32_t out;              // 图输出 buf
     u32_t lastM;            // 最近一次该支推理的柱数 (复用 ctx 只存末支, 诊断时回填)
     char dir[TRK_PATH_MAX]; // 包目录 (日志/诊断)
 } MdlInst_t;
+
+// legacy 包逐 buf 容量: buf1 (VFE 输出 32xM) 的 M 按运行期 maxPillars, 其余编译期常量
+static u32_t mdlCapOf(const MdlInst_t* m, u32_t i)
+{
+    static const u32_t base[NNC_NUM_BUF] = {
+        65535u * 6u, 0u, MDL_CAP_SCATTER, 256000u, 256000u, 256000u, 64000u, 64000u,
+        16000u,      16000u, 256000u, 256000u, 256000u, 768000u, 20000u, 256000u};
+
+    if ((i == 1u) && (m->ctx != NULL))
+    {
+        return m->ctx->maxPillars * NNC_VFE_OUT;
+    }
+    return base[i];
+}
 
 static MdlInst_t gMdl[TRK_MAX_BRANCH];
 static u32_t gMdlCount;                 // 已打开分支数 (0 = 未加载)
@@ -321,7 +335,7 @@ static void mdlReset(MdlInst_t* m)
     {
         Nnc_Tensor_t* b = &ctx->buf[i];
         b->data = m->owned[i];
-        b->cap = pk->extended ? pk->tensors[i].cap : mdlCap[i];
+        b->cap = pk->extended ? pk->tensors[i].cap : mdlCapOf(m, i);
         b->c = pk->extended ? pk->tensors[i].c : 0u;
         b->h = pk->extended ? pk->tensors[i].h : 0u;
         b->w = pk->extended ? pk->tensors[i].w : 0u;
@@ -347,7 +361,7 @@ static void mdlReset(MdlInst_t* m)
     if (!pk->extended)
     {
         ctx->buf[1].c = NNC_VFE_OUT;
-        ctx->buf[1].h = NNC_MAX_PILLARS;
+        ctx->buf[1].h = ctx->maxPillars;
         ctx->buf[1].w = 1u;
         ctx->buf[2].c = NNC_SPATIAL_C;
         ctx->buf[2].h = NNC_SPATIAL_H_DEFAULT;
@@ -363,7 +377,8 @@ static u8_t mdlBindCtx(MdlInst_t* m)
     u32_t i;
     u8_t pillar = 0u;
 
-    // 运行时柱几何: 取自 pack 的 geometry/pillar 行 (旧包落回 200x80 默认)
+    // 运行时柱几何: 取自 pack 的 geometry/pillar 行 (旧包落回 200x80 默认);
+    // maxPillars 是 Open 时按各支最大值定的运行期容量, bind 不回退 (指针容量固定)
     nnc_geo_default(&ctx->geo);
     if (pk->geo.present &&
         !nnc_geo_set(&ctx->geo, pk->geo.gridW, pk->geo.gridH, pk->geo.maxPts,
@@ -468,49 +483,183 @@ static u8_t mdlBindWs(MdlInst_t* m)
            nnc_workspace_bind_core(ctx, &ctx->ws, (u8_t*)m->wsMem + pool);
 }
 
-// 本支激活区字节: v2 = arenaBytes; 扩展包 = 逐 buf 64B 对齐切分和
-static u8_t mdlActNeed(const MdlInst_t* m, u32_t* actBytes)
+// buf 生命周期: 逐 op 扫描算子表, 记录每 buf 的首次写 (出生) 与最后一次读 (死亡).
+// 读-写同 op 视为"先读后写" (双缓冲滚动), 死亡时刻 = 最后一次读的 op 序号;
+// 从未被写的 buf (纯输入) 只占接口区, 不参与池内复用.
+typedef struct
 {
-    const Trk_ModelPack_t* pk = &m->pack;
-    u32_t i;
-    u32_t total = 0u;
+    u32_t born[NNC_NUM_BUF];    // 首次写的 op 序号 (0xFFFF = 未写)
+    u32_t dead[NNC_NUM_BUF];    // 最后一次读的 op 序号 (0xFFFF = 永不读, 仅最终输出)
+    u32_t isInput[NNC_NUM_BUF]; // 图输入 buf: 帧间由调用方写入, 视为 op0 前出生
+} Mdl_Live_t;
 
-    if (pk->version == 2u)
+static void mdlLiveness(const Trk_ModelPack_t* pk, Mdl_Live_t* lv)
+{
+    u32_t i, j;
+
+    for (i = 0u; i < NNC_NUM_BUF; i++)
     {
-        *actBytes = pk->arenaBytes;
-        return (pk->arenaBytes != 0u) ? TRUE : FALSE;
+        lv->born[i] = 0xFFFFu;
+        lv->dead[i] = 0xFFFFu;
+        lv->isInput[i] = 0u;
+    }
+    for (i = 0u; i < pk->nInputs; i++)
+    {
+        // input[] 标记按 buf id
     }
     for (i = 0u; i < NNC_NUM_BUF; i++)
     {
-        u32_t cap = pk->extended ? pk->tensors[i].cap : mdlCap[i];
-        u32_t elem = (pk->extended && pk->tensors[i].u16) ? 2u : 4u;
-        if (cap)
+        if (pk->input[i])
         {
-            total += mdlAlign64(cap * elem);
+            lv->isInput[i] = 1u;
+            lv->born[i] = 0u;   // 帧输入在 op0 之前已存在
         }
     }
-    *actBytes = total;
-    return (total != 0u) ? TRUE : FALSE;
+    for (i = 0u; i < pk->nOps; i++)
+    {
+        const Trk_OpEntry_t* e = &pk->ops[i];
+        for (j = 0u; j < 3u; j++)
+        {
+            u32_t b = e->in[j];
+            if ((b != TRK_PACK_BUF_NONE) && (b != TRK_PACK_BUF_PILLAR) && (b < NNC_NUM_BUF))
+            {
+                lv->dead[b] = i;   // 持续更新 = 最后一次读
+            }
+        }
+        if ((e->out != TRK_PACK_BUF_NONE) && (e->out < NNC_NUM_BUF) &&
+            (lv->born[e->out] == 0xFFFFu))
+        {
+            lv->born[e->out] = i;
+        }
+    }
 }
 
-// 在激活块内按本支 buf 容量切分 owned[] 视图; buf0 是只读输入区, 各支同址安全
+// 本支激活池字节与逐 buf 偏移: 按 (born, dead) 生命周期区间做顺序 first-fit 折叠.
+// 生命周期不重叠的 buf 共享同一段池空间 — 与逐 buf 独立切分相比,
+// 稀疏段滚动 buf / dense 段 32ch 图 / head 中间量按生命周期折叠, 池深显著缩小.
+// 折叠规则 (静态可论证): buf A 可与 buf B 同址 当且仅当
+//   A.dead < B.born (A 最后一次读严格早于 B 首次写) 或 B.dead < A.born.
+// 读-写同 op 的算子先读后写 (库实现保证), 因此 dead < born 即为安全的先后序.
+// 无读者 (dead=0xFFFF) 的 buf 是最终输出, 跨帧保留, 不参与折叠.
+typedef struct
+{
+    u32_t off;
+    u32_t bytes;
+    u32_t born;
+    u32_t dead;
+} Mdl_Slot_t;
+
+static u8_t mdlActPlan(const MdlInst_t* m, u32_t* actBytes, u32_t off[NNC_NUM_BUF])
+{
+    const Trk_ModelPack_t* pk = &m->pack;
+    Mdl_Live_t lv;
+    Mdl_Slot_t slots[NNC_NUM_BUF];
+    u32_t nSlots = 0u;
+    u32_t depth = 0u;
+    u32_t i;
+
+    if (pk->version == 2u)
+    {
+        // v2 包: 逻辑张量视图在 arena 内由 pack 偏移给定, 池深 = arenaBytes
+        *actBytes = pk->arenaBytes;
+        return (pk->arenaBytes != 0u) ? TRUE : FALSE;
+    }
+    mdlLiveness(pk, &lv);
+    for (i = 0u; i < NNC_NUM_BUF; i++)
+    {
+        off[i] = 0u;
+    }
+    for (i = 0u; i < NNC_NUM_BUF; i++)
+    {
+        u32_t cap = pk->extended ? pk->tensors[i].cap : mdlCapOf(m, i);
+        u32_t elem = (pk->extended && pk->tensors[i].u16) ? 2u : 4u;
+        u32_t bytes;
+        u32_t cand[NNC_NUM_BUF + 1u];
+        u32_t nCand = 0u;
+        u32_t c;
+        u8_t placed = 0u;
+
+        if (cap == 0u)
+        {
+            continue;
+        }
+        bytes = mdlAlign64(cap * elem);
+        // first-fit: 候选位置 = 0 与各已排段的对齐末尾 (顺序试, 取第一个无冲突者)
+        cand[nCand++] = 0u;
+        for (c = 0u; c < nSlots; c++)
+        {
+            u32_t tail = mdlAlign64(slots[c].off + slots[c].bytes);
+            u32_t seen = 0u;
+            u32_t t;
+
+            for (t = 0u; t < nCand; t++)
+            {
+                if (cand[t] == tail)
+                {
+                    seen = 1u;
+                    break;
+                }
+            }
+            if (!seen)
+            {
+                cand[nCand++] = tail;
+            }
+        }
+        for (c = 0u; (c < nCand) && (placed == 0u); c++)
+        {
+            u32_t slot = cand[c];
+            u8_t ok = TRUE;
+            u32_t k;
+
+            for (k = 0u; k < nSlots; k++)
+            {
+                u32_t kend = slots[k].off + slots[k].bytes;
+                u8_t addrOverlap = (u8_t)(((slot < kend) && ((slot + bytes) > slots[k].off)) ? 1u : 0u);
+                // 生命周期不重叠: 双方都有读者且一方严格先亡于另一方出生
+                u8_t seqOk = (u8_t)(((slots[k].dead != 0xFFFFu) && (lv.dead[i] != 0xFFFFu) &&
+                                     ((slots[k].dead < lv.born[i]) || (lv.dead[i] < slots[k].born))) ? 1u : 0u);
+
+                if (addrOverlap && (seqOk == 0u))
+                {
+                    ok = FALSE;
+                    break;
+                }
+            }
+            if (ok)
+            {
+                off[i] = slot;
+                placed = 1u;
+            }
+        }
+        if (placed == 0u)
+        {
+            return FALSE;   // first-fit 不可能失败 (池尾候选恒无冲突), 防御
+        }
+        slots[nSlots].off = off[i];
+        slots[nSlots].bytes = bytes;
+        slots[nSlots].born = lv.born[i];
+        slots[nSlots].dead = lv.dead[i];
+        nSlots++;
+        if ((off[i] + bytes) > depth)
+        {
+            depth = off[i] + bytes;
+        }
+    }
+    *actBytes = depth;
+    return (depth != 0u) ? TRUE : FALSE;
+}
+
+// 按生命周期排布的偏移切分 owned[] 视图 (指向池内偏移); buf0 是只读输入区, 各支同址安全
 static void mdlCarve(MdlInst_t* m)
 {
     const Trk_ModelPack_t* pk = &m->pack;
     u32_t i;
-    u32_t off = 0u;
 
     for (i = 0u; i < NNC_NUM_BUF; i++)
     {
-        u32_t cap = pk->extended ? pk->tensors[i].cap : mdlCap[i];
-        u32_t elem = (pk->extended && pk->tensors[i].u16) ? 2u : 4u;
+        u32_t cap = pk->extended ? pk->tensors[i].cap : mdlCapOf(m, i);
 
-        m->owned[i] = NULL;
-        if (cap)
-        {
-            m->owned[i] = (void*)(m->act + off);
-            off += mdlAlign64(cap * elem);
-        }
+        m->owned[i] = (cap != 0u) ? (void*)(m->act + m->actOff[i]) : NULL;
     }
 }
 
@@ -524,6 +673,10 @@ static void mdlInstClose(MdlInst_t* m)
     if (m->ownsAct)
     {
         free(m->act);
+    }
+    if (m->ownsStage)
+    {
+        free(m->stage);
     }
     if (m->ownsWs)
     {
@@ -561,7 +714,7 @@ static u8_t mdlBranchLoad(MdlInst_t* m, const char* dir)
 u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_t* cfg)
 {
     Trk_ModelPack_t* first;
-    u32_t i, maxAct = 0u, maxWs = 0u;
+    u32_t i, maxAct = 0u, maxWs = 0u, maxStage = 0u;
 
     Trk_ModelClose();
     if ((cfg == NULL) || (dirs == NULL) || (count == 0u) || (count > TRK_MAX_BRANCH))
@@ -613,18 +766,35 @@ u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_
         gMdl[i].ownsCtx = 1u;
         nnc_init(gMdl[i].ctx);
     }
-    // 2) 激活区尺寸 (只依赖 pack) 与工作区尺寸 (依赖 ctx 绑定的算子表)
+    // 2) 运行期容量 (maxPillars 进 pack 配置) 与激活池/阶段区尺寸; 工作区依赖绑定的算子表
     for (i = 0u; i < count; i++)
     {
         u32_t need = 0u;
         size_t ws;
+        Trk_ModelPack_t* pk = &gMdl[i].pack;
+        Nnc_Ctx_t* ctx = gMdl[i].ctx;
 
-        if (!mdlActNeed(&gMdl[i], &need))
+        // 柱上限: geometry 行 (或旧 pillar 行) 的 maxPillars; 多支同 ctx 时取最大支.
+        // 阶段区格数: 多支各网格不同, 取 max(gridX*gridY), bind 后 geo 逐支切换不再改
+        if (pk->geo.present && (pk->geo.maxPillars > ctx->maxPillars))
+        {
+            ctx->maxPillars = pk->geo.maxPillars;
+        }
+        {
+            u32_t cells = pk->geo.present ? (pk->geo.gridW * pk->geo.gridH)
+                                          : (u32_t)(NNC_GRID_X * NNC_GRID_Y);
+            if (cells > ctx->stageCells)
+            {
+                ctx->stageCells = cells;
+            }
+        }
+        if (!mdlActPlan(&gMdl[i], &need, gMdl[i].actOff))
         {
             Trk_ModelClose();
             return FALSE;
         }
         gMdl[i].actBytes = need;
+        gMdl[i].stageBytes = (u32_t)nnc_stage_bytes(ctx);
         // 绑定一次以计算该支工作区 (mdlReset 在 act 未分配时只写 NULL 视图, 不执行算子)
         if (!mdlBindCtx(&gMdl[i]))
         {
@@ -644,8 +814,12 @@ u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_
         {
             maxAct = need;
         }
+        if (gMdl[i].stageBytes > maxStage)
+        {
+            maxStage = gMdl[i].stageBytes;
+        }
     }
-    // 3) 激活块: 复用一份 (容量 = 最大支 + 前后 canary), 否则逐支; 扩展包切分 buf 视图
+    // 3) 激活池与阶段共享区: 复用一份 (容量 = 最大支 + 前后 canary), 否则逐支; 扩展包切 buf 视图
     for (i = 0u; i < count; i++)
     {
         u32_t cap;
@@ -654,6 +828,7 @@ u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_
         {
             gMdl[i].act = gMdl[0].act;
             gMdl[i].actCap = gMdl[0].actCap;
+            gMdl[i].stage = gMdl[0].stage;
         }
         else
         {
@@ -666,10 +841,23 @@ u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_
             gMdl[i].actCap = cap;
             gMdl[i].ownsAct = 1u;
             memset(gMdl[i].act, MDL_CANARY_BYTE, cap);
+            if (posix_memalign((void**)&gMdl[i].stage, 64u, maxStage))
+            {
+                Trk_ModelClose();
+                return FALSE;
+            }
+            gMdl[i].ownsStage = 1u;
+            memset(gMdl[i].stage, 0, maxStage);
         }
         if (gMdl[i].pack.version != 2u)
         {
             mdlCarve(&gMdl[i]);
+        }
+        // 阶段共享区绑定: pillar/map/pair/cand 指针落位 (复用 ctx 时逐支同址重绑)
+        if (!nnc_stage_bind(gMdl[i].ctx, gMdl[i].stage))
+        {
+            Trk_ModelClose();
+            return FALSE;
         }
     }
     // 4) 工作区并分配/绑定: 复用一份, 否则逐支

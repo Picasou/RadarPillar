@@ -16,6 +16,8 @@ void nnc_init(Nnc_Ctx_t* ctx)
     memset(ctx, 0, sizeof(Nnc_Ctx_t));
     ctx->state = Nnc_State_Ready;
     nnc_geo_default(&ctx->geo);   // 单支旧包兼容: 未显式设几何时落到编译期默认
+    // 阶段共享区容量缺省: pack/调用方 bind 前可覆盖 maxPillars (如 pack pillar 行)
+    ctx->maxPillars = NNC_MAX_PILLARS_DEFAULT;
 }
 
 // buf 的有效容量: 调用方声明了 cap 就用 cap; 未声明 (cap==0, 旧用法) 则以当前形状的元素数为准,
@@ -141,10 +143,12 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 ok = nnc_pillarize(ctx, in0->data, in0->h, ctx->pillar, &ctx->pillarNum);
                 break;
             case NNC_OP_VFE:
-                // out->h 填容量; 柱数运行时才知, 此处收紧为实际 pillarNum 供下游取用
+                // out->h 填容量; 柱数运行时才知, 此处收紧为实际 pillarNum 供下游取用;
+                // attention 行容量挡在 NNC_ATTN_MAX_M: 柱数超限时直接 Fault (与旧行为一致)
                 if ((in0 == NULL) || (out == NULL) || (out->data == NULL) ||
                     (out->c != ctx->param.vfe[e->param].cout) ||
-                    ((u64_t)ctx->pillarNum * (u64_t)out->c > net_cap(out)))
+                    ((u64_t)ctx->pillarNum * (u64_t)out->c > net_cap(out)) ||
+                    (ctx->pillarNum > NNC_ATTN_MAX_M))
                 {
                     ok = FALSE;
                     break;
@@ -351,7 +355,7 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 const Nnc_SparseParam_t* sp = &ctx->param.sparse[e->param];
 
                 // 旁路算子: 只产出规则表与规范序坐标, 不参与坐标链传递 (规范序与特征行序无关)
-                if ((in0 == NULL) || (in0->w != 2u) || (in0->h > NNC_SPARSE_ROWS_MAX))
+                if ((in0 == NULL) || (in0->w != 2u) || (in0->h > ctx->sparseRows))
                 {
                     ok = FALSE;
                     break;
@@ -363,10 +367,10 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 bp.pad = sp->pad;
                 bp.subm = sp->subm;
                 rule.outCoords = ctx->sparseCoordBuf[ctx->sparseSel];
-                rule.outCap = NNC_SPARSE_ROWS_MAX;
+                rule.outCap = ctx->sparseRows;
                 rule.numPerLoc = ctx->sparseNumPerLoc;
                 rule.pair = ctx->sparsePair;
-                rule.pairCap = NNC_SPARSE_PAIR_MAX;
+                rule.pairCap = ctx->sparsePairCap;
                 rule.pairOff = ctx->sparsePairOff;
                 rule.numOut = 0u;
                 ok = nnc_sparse_build(ctx, (const u16_t*)in0->data, in0->h, &bp, &rule);
@@ -382,8 +386,8 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 // 特征 (num,C) 用 {c=C,h=num,w=1} 表示; 行数以特征张量为准
                 // out 的容量按 cap (或旧用法下当前形状的元素数) 折算成可容纳的行数
                 if ((in0 == NULL) || (out == NULL) || (out->data == NULL) || (in0->w != 1u) ||
-                    (in0->h > NNC_SPARSE_ROWS_MAX) ||
-                    ((net_cap(out) / (u64_t)sp->cout) < NNC_SPARSE_ROWS_MAX))
+                    (in0->h > ctx->sparseRows) ||
+                    ((net_cap(out) / (u64_t)sp->cout) < ctx->sparseRows))
                 {
                     ok = FALSE;
                     break;
@@ -397,8 +401,8 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
 
                     // 空支 (本帧无点/无柱) 合法: 0 柱与 0 行自洽, 后续稀疏层与 ToDense 均按 0 行
                     // 产出全零稠密图, 与 PyTorch backbone 的 features.numel()==0 早返回一致。
-                    // 仅要求柱数与特征行数一致, 且不超静态行上限。
-                    if ((ctx->pillarNum != in0->h) || (ctx->pillarNum > NNC_SPARSE_ROWS_MAX))
+                    // 仅要求柱数与特征行数一致, 且不超运行期行上限。
+                    if ((ctx->pillarNum != in0->h) || (ctx->pillarNum > ctx->sparseRows))
                     {
                         ok = FALSE;
                         break;
@@ -415,7 +419,7 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 {
                     // 显式坐标: 拷入本层输入槽, 后续层自动继承
                     if ((in1->w != 2u) || (in1->h != in0->h) || (in1->data == NULL) ||
-                        (in1->h > NNC_SPARSE_ROWS_MAX))
+                        (in1->h > ctx->sparseRows))
                     {
                         ok = FALSE;
                         break;
@@ -445,7 +449,7 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                     ok = nnc_sparse_subm(ctx, in0->data,
                                          ctx->sparseCoordBuf[ctx->sparseSel ^ 1u], in0->h, &cp,
                                          out->data, ctx->sparseCoordBuf[ctx->sparseSel],
-                                         NNC_SPARSE_ROWS_MAX, &numOut);
+                                         ctx->sparseRows, &numOut);
                 }
                 else
                 {
@@ -453,7 +457,7 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                                             ctx->sparseCoordBuf[ctx->sparseSel ^ 1u], in0->h,
                                             &cp, out->data,
                                             ctx->sparseCoordBuf[ctx->sparseSel],
-                                            NNC_SPARSE_ROWS_MAX, &numOut);
+                                            ctx->sparseRows, &numOut);
                 }
                 if (ok != FALSE)
                 {
@@ -483,7 +487,7 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 num = (e->op == NNC_OP_SPARSE_TO_DENSE) ? in0->h : ctx->sparseNum;
                 if (in1 != NULL)
                 {
-                    if ((in1->w != 2u) || (in1->data == NULL) || (in1->h > NNC_SPARSE_ROWS_MAX) ||
+                    if ((in1->w != 2u) || (in1->data == NULL) || (in1->h > ctx->sparseRows) ||
                         ((e->op == NNC_OP_SPARSE_TO_DENSE) && (in1->h != in0->h)))
                     {
                         ok = FALSE;
@@ -513,7 +517,7 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                     u32_t oh = (sp->h != 0u) ? sp->h : out->h;
                     u32_t ow = (sp->w != 0u) ? sp->w : out->w;
 
-                    if ((in0->w != 1u) || (in0->h > NNC_SPARSE_ROWS_MAX) || (out->data == NULL) ||
+                    if ((in0->w != 1u) || (in0->h > ctx->sparseRows) || (out->data == NULL) ||
                         (oh == 0u) || (ow == 0u) ||
                         ((u64_t)in0->c * oh * ow > net_cap(out)))
                     {
