@@ -89,22 +89,53 @@ class TransformBackbone(PointPillar):
 
     def _merge_predictions(self, branch_predictions):
         """
-        全局 NMS 合并三支预测: 各支 [x,y,vx,vy]+score 列表 → 去重后的最终预测
+        全局 NMS 合并三支预测 → 去重后的最终预测。
+
+        classless 头(pred_xyvxvy/pred_scores): 拼接后一次 velocity_ellipse NMS(原实现)。
+        多类别头(pred_boxes 9 维/pred_scores/pred_labels 1-based): 拼接后逐类
+        velocity_ellipse NMS, 输出 pred_boxes/pred_scores/pred_labels(保持 1-based labels)。
         """
         nms_cfg = self.model_cfg.GLOBAL_NMS
+        multi_class = 'pred_boxes' in branch_predictions[0][0]
         merged = []
         for sample in zip(*branch_predictions):
-            boxes = torch.cat([item['pred_xyvxvy'] for item in sample], dim=0)
+            if not multi_class:
+                boxes = torch.cat([item['pred_xyvxvy'] for item in sample], dim=0)
+                scores = torch.cat([item['pred_scores'] for item in sample], dim=0)
+                dets = torch.stack(
+                    [boxes[:, 0], boxes[:, 1], scores, boxes[:, 2], boxes[:, 3]], dim=1)
+                keep = centernet_utils._velocity_ellipse_nms(
+                    dets,
+                    thresh=float(nms_cfg.get('NMS_ELLIPSE_THRESH', 1.0)),
+                    ellipse_length=float(nms_cfg.get('NMS_ELLIPSE_LENGTH', 5.0)),
+                    ellipse_width=float(nms_cfg.get('NMS_ELLIPSE_WIDTH', 2.0)),
+                    min_speed=float(nms_cfg.get('NMS_ELLIPSE_MIN_SPEED', 0.5)),
+                    fallback_radius=float(nms_cfg.get('NMS_ELLIPSE_FALLBACK_RADIUS', 1.0)),
+                    post_max_size=int(nms_cfg.POST_MAX_SIZE))
+                merged.append({'pred_xyvxvy': boxes[keep], 'pred_scores': scores[keep]})
+                continue
+            boxes = torch.cat([item['pred_boxes'] for item in sample], dim=0)
             scores = torch.cat([item['pred_scores'] for item in sample], dim=0)
-            dets = torch.stack(
-                [boxes[:, 0], boxes[:, 1], scores, boxes[:, 2], boxes[:, 3]], dim=1)
-            keep = centernet_utils._velocity_ellipse_nms(
-                dets,
-                thresh=float(nms_cfg.get('NMS_ELLIPSE_THRESH', 1.0)),
-                ellipse_length=float(nms_cfg.get('NMS_ELLIPSE_LENGTH', 5.0)),
-                ellipse_width=float(nms_cfg.get('NMS_ELLIPSE_WIDTH', 2.0)),
-                min_speed=float(nms_cfg.get('NMS_ELLIPSE_MIN_SPEED', 0.5)),
-                fallback_radius=float(nms_cfg.get('NMS_ELLIPSE_FALLBACK_RADIUS', 1.0)),
-                post_max_size=int(nms_cfg.POST_MAX_SIZE))
-            merged.append({'pred_xyvxvy': boxes[keep], 'pred_scores': scores[keep]})
+            labels = torch.cat([item['pred_labels'] for item in sample], dim=0)
+            out_boxes = boxes.new_zeros((0, boxes.shape[-1] if boxes.numel() else 9))
+            out_scores = scores.new_zeros((0,))
+            out_labels = labels.new_zeros((0,))
+            for class_id in labels.unique():
+                class_sel = labels == class_id
+                boxes_class, scores_class, labels_class = boxes[class_sel], scores[class_sel], labels[class_sel]
+                dets = torch.stack([boxes_class[:, 0], boxes_class[:, 1], scores_class,
+                                    boxes_class[:, 7], boxes_class[:, 8]], dim=1)
+                keep = centernet_utils._velocity_ellipse_nms(
+                    dets,
+                    thresh=float(nms_cfg.get('NMS_ELLIPSE_THRESH', 1.5)),
+                    ellipse_length=float(nms_cfg.get('NMS_ELLIPSE_LENGTH', 5.0)),
+                    ellipse_width=float(nms_cfg.get('NMS_ELLIPSE_WIDTH', 2.0)),
+                    min_speed=float(nms_cfg.get('NMS_ELLIPSE_MIN_SPEED', 0.5)),
+                    fallback_radius=float(nms_cfg.get('NMS_ELLIPSE_FALLBACK_RADIUS', 1.0)),
+                    post_max_size=int(nms_cfg.POST_MAX_SIZE))
+                out_boxes = torch.cat((out_boxes, boxes_class[keep]), dim=0)
+                out_scores = torch.cat((out_scores, scores_class[keep]), dim=0)
+                out_labels = torch.cat((out_labels, labels_class[keep]), dim=0)
+            merged.append({'pred_boxes': out_boxes, 'pred_scores': out_scores,
+                           'pred_labels': out_labels})
         return merged

@@ -462,10 +462,14 @@ class MsrDataset(DatasetTemplate):
             eval_gt_annos.append(gt_annos)
 
         # class_names(cfg 数字id)与 GT/det anno name(上方已语义化)对齐后再传入, v3 '3'=Vehicle 由表尾 index7 承接
+        # gt548_normal 用 GT548_NAME_ALIASES('3'=Cyclist 框尺寸实测), 旧 MSR v3 表('3'=Vehicle)不适用
+        name_aliases = self.dataset_cfg.get('EVAL_NAME_ALIASES', None)
         eval_class_names = [self.msr_class_label.get(n, n) for n in class_names]
-        ap_result_str, ap_dict = kitti_eval.get_msr_eval_result(eval_gt_annos, eval_det_annos, eval_class_names)
+        ap_result_str, ap_dict = kitti_eval.get_msr_eval_result(eval_gt_annos, eval_det_annos, eval_class_names,
+                                                                name_aliases=name_aliases)
         # 工作点漏检/误检率 (pooled, 与 AP 同 IoU 口径), 随 eval 一起带出
-        mf_result_str, mf_dict = kitti_eval.get_msr_miss_false_result(eval_gt_annos, eval_det_annos, eval_class_names)
+        mf_result_str, mf_dict = kitti_eval.get_msr_miss_false_result(eval_gt_annos, eval_det_annos, eval_class_names,
+                                                                      name_aliases=name_aliases)
         return ap_result_str + mf_result_str, {**ap_dict, **mf_dict}
 
     def __len__(self):
@@ -503,6 +507,26 @@ class MsrDataset(DatasetTemplate):
 
         data_dict = self.prepare_data(data_dict=input_dict)
         data_dict['image_shape'] = info.get('image', {}).get('image_shape', np.array([0, 0], dtype=np.int32))
+
+        # freespace 热图真值(FREESPACE_GT_DIR 非 None 时启用): gt_boundary_map {0,0.5,1} + gt_boundary_valid {0,1}
+        # 两种来源, 优先 FREESPACE/<id>.bin 直读栅格化, 目录不存在回落 LABELS_MAP/<id>.npz(fs548 口径):
+        #   FREESPACE_GT_DIR: 'FREESPACE' → bin 直读(8B 头 + 14B 点, freespace_bin_utils 栅格化)
+        #   FREESPACE_GT_DIR: 'LABELS_MAP' → npz(map uint8 {0,128,255} + valid)直读
+        # load_data_to_gpu 对 ndarray 统一 .float(), 这里先归一化; 定长 (40,100) 走 np.stack
+        fs_gt_dir = self.dataset_cfg.get('FREESPACE_GT_DIR', None)
+        if fs_gt_dir:
+            fs_path = self.root_path / fs_gt_dir / ('%s.bin' % sample_idx)
+            if fs_path.exists():
+                from .freespace_bin_utils import load_freespace_gt
+                gt_map, gt_valid = load_freespace_gt(fs_path)
+            else:
+                with np.load(self.root_path / fs_gt_dir / ('%s.npz' % sample_idx)) as z:
+                    gt_map = z['map'].astype(np.float32)
+                    gt_valid = z['valid'].astype(np.float32)
+                gt_map[gt_map == 128] = 0.5
+                gt_map[gt_map == 255] = 1.0
+            data_dict['gt_boundary_map'] = gt_map
+            data_dict['gt_boundary_valid'] = gt_valid
         return data_dict
 
 

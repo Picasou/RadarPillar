@@ -22,6 +22,9 @@ from .radarnext_center_head_2d_vel_trunk import RadarNeXtCenterHead2DVelTrunk
 from .radarpillar_anchor_head_single import RadarPillarAnchorHeadSingle
 from .radarpillar_center_head import RadarPillarCenterHead
 from .transform_center_head import TransformCenterHead
+from .tiny_student_head import TinyStudentHead
+from .transform_center_head_multi import TransformCenterHeadMulti
+from .freespace_heatmap_head import FreespaceHeatmapHead
 
 # 原版 OpenPCDet 移植（第一批，依赖 centernet_utils/transfusion_utils/basic_block_2d/hungarian_assigner 均已就位）
 # 注：center_head 不搬（centerpoint 裁决=选项A，只留移植版 RadarNeXtCenterHead）
@@ -53,6 +56,9 @@ __all__ = {
     'RadarPillarAnchorHeadSingle': RadarPillarAnchorHeadSingle,
     'RadarPillarCenterHead': RadarPillarCenterHead,
     'TransformCenterHead': TransformCenterHead,
+    'TinyStudentHead': TinyStudentHead,
+    'TransformCenterHeadMulti': TransformCenterHeadMulti,
+    'FreespaceHeatmapHead': FreespaceHeatmapHead,
     # 移植（第一批）
     'TransFusionHead': TransFusionHead,
     'VoxelNeXtHead': VoxelNeXtHead,

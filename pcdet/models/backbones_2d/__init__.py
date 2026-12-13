@@ -7,6 +7,8 @@ from .radarnext_backbone_mdfen import RadarNeXtMDFENBackbone
 from .rep_dwc import RepDWCBackbone
 from .repdwc_none import RepDWCNoneBackbone
 from .second_fpn import SecondFPN
+from .sparse_bev_backbone import SparseBaseBEVBackbone
+from .tiny_bev_backbone import TinyBEVBackbone
 
 __all__ = {
     'BaseBEVBackbone': BaseBEVBackbone,
@@ -18,4 +20,6 @@ __all__ = {
     'RadarNeXtFPNBackbone': RadarNeXtFPNBackbone,
     'RadarNeXtMDFENBackbone': RadarNeXtMDFENBackbone,
     'SecondFPN': SecondFPN,
+    'SparseBaseBEVBackbone': SparseBaseBEVBackbone,
+    'TinyBEVBackbone': TinyBEVBackbone,
 }

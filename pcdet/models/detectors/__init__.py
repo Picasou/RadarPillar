@@ -20,6 +20,8 @@ from .transfusion import TransFusion
 # MSR (MC_Single_Radar) 适配
 from .mc_radarpillars import MC_RadarPillars
 from .transform_backbone import TransformBackbone
+from .transform_backbone_sparse import TransformBackboneSparse
+from .radarpillar_dual import RadarPillarDual
 
 __all__ = {
     'Detector3DTemplate': Detector3DTemplate,
@@ -40,6 +42,8 @@ __all__ = {
     # MSR 适配
     'MC_RadarPillars': MC_RadarPillars,
     'TransformBackbone': TransformBackbone,
+    'TransformBackboneSparse': TransformBackboneSparse,
+    'RadarPillarDual': RadarPillarDual,
 }
 
 

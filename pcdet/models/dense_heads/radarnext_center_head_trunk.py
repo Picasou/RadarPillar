@@ -33,9 +33,10 @@ class TrunkSepHead(nn.Module):
 
     def forward(self, x):
         """
-        共享 trunk 预测: 输出 dict{hm, reg, height, dim, rot}
+        共享 trunk 预测: 输出 dict{hm, reg, height, dim, rot}; trunk 特征存 last_trunk 供外部头复用
         """
         t = self.trunk(x)
+        self.last_trunk = t
         return {name: self.__getattr__(name)(t) for name in self.final_names}
 
 

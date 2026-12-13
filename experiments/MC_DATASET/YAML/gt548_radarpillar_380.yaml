@@ -1,0 +1,218 @@
+# item71 阶段 0: gt548_normal 380m 分段检测 + freespace 双头 —— 检测配置(实验 B 联合训练用)
+# 基座: msrv2_transform_backbone_b32_head32_sparse_gt548_normal.yaml(三支分段共享权重, 已验证划分)
+# 唯一改动: far 支 x 上限 300→380, 格数 64→100(格 2.0×1.0 m 不变)
+# 类别: CenterHead 4 类映射 LABELS type {1:vehicle→Car, 2:pedestrian→Pedestrian, 3:cyclist→Cyclist, 5:large_vehicle→Truck}
+#   type 7(other, 全库 163 框 0.85%, 框尺寸与 StaticObject 接近)不训练, 数据侧 CLASS_AGNOSTIC=false 时按类过滤自动剔除
+# 数据现实(写进报告): 目标框真值最远 304.92 m, x>234 仅 347 框(1.8%); far 支 184–380 m 段监督稀薄
+# freespace 头: 200×80 口径(0–200 m, ±20 m, 2×1 m)与检测 far 扩展解耦, GT 由 FREESPACE bin 直读栅格化
+# 实验 A(两阶段)复用本配置: 阶段1 只训检测(FS_WEIGHT=0 或 FREESPACE_HEAD 去掉), 阶段2 FREEZE_BACKBONE=true 只训 fs 头
+
+# ============================================================================================================================
+CLASS_NAMES: ['1', '2', '3', '5']
+
+# ============================================================================================================================
+DATA_CONFIG:
+  _BASE_CONFIG_: tools/cfgs/dataset/msrv2_gt548_normal/msrv2_dataset.yaml
+  DATA_PATH: /mnt/d/DataSet/548/548_DATASETv3/dataset/gt548_normal
+  CLASS_LABEL_MAP: {
+    '1': 'Car', '2': 'Pedestrian', '3': 'Cyclist', '5': 'Truck', '7': 'StaticObject',
+  }
+  # eval 侧 type-id→类索引别名(gt548 框尺寸实测标定, '3'=Cyclist 与旧 MSR v3 '3'=Vehicle 不同)
+  EVAL_NAME_ALIASES: {'1': 0, '2': 1, '3': 2, '5': 5, '7': 6}
+  USE_GT_VELOCITY: true
+  CLASS_AGNOSTIC: false            # 多类别: 数据侧按 CLASS_NAMES 过滤(type 7 不训练)
+  # 数据集级范围 = 三支并集 (x 0–380, y ±30): 只用于 GT 框过滤与 eval 口径
+  POINT_CLOUD_RANGE: [0, -30, -10, 380, 30, 10]
+  # freespace 双头: FREESPACE/<id>.bin 直读 → gt_boundary_map/valid (40,100) = 200×80 口径 2×1 m 格
+  FREESPACE_GT_DIR: 'FREESPACE'
+  DATA_PROCESSOR:
+  - NAME: mask_points_and_boxes_outside_range
+    REMOVE_OUTSIDE_BOXES: true
+  - NAME: shuffle_points
+    SHUFFLE_ENABLED:
+      train: true
+      test: false
+  - NAME: transform_points_to_branch_voxels
+    BRANCHES:
+    - NAME: near
+      POINT_CLOUD_RANGE: [0, -30, -10, 34, 30, 10]
+      VOXEL_SIZE: [1.0, 0.5, 20.0]
+      MAX_POINTS_PER_VOXEL: 16
+      MAX_NUMBER_OF_VOXELS: {train: 4096, test: 4096}
+    - NAME: middle
+      POINT_CLOUD_RANGE: [30, -20, -10, 184, 20, 10]
+      VOXEL_SIZE: [1.0, 0.8, 20.0]
+      MAX_POINTS_PER_VOXEL: 16
+      MAX_NUMBER_OF_VOXELS: {train: 8192, test: 8192}
+    - NAME: far
+      POINT_CLOUD_RANGE: [180, -20, -10, 380, 20, 10]
+      VOXEL_SIZE: [2.0, 1.0, 20.0]
+      MAX_POINTS_PER_VOXEL: 16
+      MAX_NUMBER_OF_VOXELS: {train: 6144, test: 6144}
+    # fs 特征支(只出特征不出框): x 0–200 m 1.0 m 格 + y ±20 m 0.5 m 格 → BEV (80,200)
+    # → backbone 后 (40,100) = 2×1 m 格, 与 fs GT 栅格一致(fs548 200×80 口径)
+    - NAME: fs
+      POINT_CLOUD_RANGE: [0, -20, -10, 200, 20, 10]
+      VOXEL_SIZE: [1.0, 0.5, 20.0]
+      MAX_POINTS_PER_VOXEL: 16
+      MAX_NUMBER_OF_VOXELS: {train: 12000, test: 12000}
+  DATA_AUGMENTOR:
+    DISABLE_AUG_LIST: [gt_sampling, placeholder]
+    AUG_CONFIG_LIST:
+    - NAME: random_world_flip
+      ALONG_AXIS_LIST: [x]
+    - NAME: random_world_scaling
+      WORLD_SCALE_RANGE: [0.95, 1.05]
+
+# ============================================================================================================================
+MODEL:
+  NAME: RadarPillarDual
+  SHARE_WEIGHTS: true            # 三支共用一套 vfe/attention/backbone/head 权重
+  MERGE_FORWARD: false           # 冒烟期退回逐支串行(合并前向 spconv assert 待查)
+  # BRANCHES: POINT_CLOUD_RANGE 为分桶范围(核心区+重叠带), CORE_RANGE 为出框/监督范围
+  #   near   核心 x[0,30)     分桶 x[0,34)    y±30  voxel 1.0×0.5  → BEV 120×40(补零 8 倍数不变)
+  #   middle 核心 x[30,180)   分桶 x[30,184)  y±20  voxel 1.0×0.8  → BEV 56×160
+  #   far    核心 x[180,380)  分桶 x[180,380) y±20  voxel 2.0×1.0  → BEV 100×24(格数 64→100)
+  BRANCHES:
+  - NAME: near
+    POINT_CLOUD_RANGE: [0, -30, -10, 34, 30, 10]
+    CORE_RANGE: [0, -30, -10, 30, 30, 10]
+    VOXEL_SIZE: [1.0, 0.5, 20.0]
+    MAX_POINTS_PER_VOXEL: 16
+    MAX_NUMBER_OF_VOXELS: {train: 4096, test: 4096}
+  - NAME: middle
+    POINT_CLOUD_RANGE: [30, -20, -10, 184, 20, 10]
+    CORE_RANGE: [30, -20, -10, 180, 20, 10]
+    VOXEL_SIZE: [1.0, 0.8, 20.0]
+    MAX_POINTS_PER_VOXEL: 16
+    MAX_NUMBER_OF_VOXELS: {train: 8192, test: 8192}
+  - NAME: far
+    POINT_CLOUD_RANGE: [180, -20, -10, 380, 20, 10]
+    CORE_RANGE: [180, -20, -10, 380, 20, 10]
+    VOXEL_SIZE: [2.0, 1.0, 20.0]
+    MAX_POINTS_PER_VOXEL: 16
+    MAX_NUMBER_OF_VOXELS: {train: 6144, test: 6144}
+  # 全局 NMS: 与基线 gt548 同口径(velocity_ellipse + post 40), 三支框拼接后用
+  GLOBAL_NMS:
+    NMS_ELLIPSE_LENGTH: 5.0
+    NMS_ELLIPSE_WIDTH: 2.0
+    NMS_ELLIPSE_THRESH: 1.5
+    NMS_ELLIPSE_MIN_SPEED: 0.5
+    NMS_ELLIPSE_FALLBACK_RADIUS: 1.0
+    POST_MAX_SIZE: 40
+  # ---- freespace 双头(fs548 FreespaceHeatmapHead + HeatmapFocalLoss 照搬) ----
+  # fs 特征支第 4 路分桶(x[0,200] 1.0×0.5 m): vfe/attention/scatter/backbone 与检测三支共享权重
+  # BEV (80,200) → backbone 输出 (40,100) = 2×1 m 格, 头输出与 GT 同栅格(fs548 200×80 口径,
+  # 线真值最远 ~103 m, 110–200 m 段由 valid 列掩码剔除不学); LOSS_WEIGHT 即联合训练 λ(实验 B=1.0)
+  FS_BRANCH:
+    POINT_CLOUD_RANGE: [0, -20, -10, 200, 20, 10]
+    VOXEL_SIZE: [1.0, 0.5, 20.0]
+  FREEZE_BACKBONE: false          # 实验 B 联合=false; 实验 A 阶段2 置 true 只训 fs 头
+  FREESPACE_HEAD:
+    IN_CHANNELS: 96               # = BACKBONE_2D 三级 NUM_UPSAMPLE_FILTERS 拼接(32×3), fs 头直接吃
+                                  # fs 支 spatial_features_2d(B,96,40,100)
+    MID_CHANNELS: 32
+    OUT_CHANNELS: 1
+    LOSS_WEIGHT: 1.0
+    NEIGHBOR_IGNORE: true         # 邻格既不算正也不算负(fs548 Fix 3 N4 同口径)
+    DICE_WEIGHT: 2.0              # Focal + 2×Dice
+    POS_WEIGHT: 3.0
+    NEG_WEIGHT: 1.0
+    HEAD_V2:
+      SE: true
+      UPSAMPLE: 1
+      GT_UPSAMPLE: 1              # GT 与头输出同栅格(40,100), 不再上采样
+      DOWNSAMPLE: 1
+  # ------------------------
+  VFE:
+    NAME: PillarVFE
+    WITH_DISTANCE: false
+    USE_ABSOLUTE_XYZ: true
+    USE_NORM: true
+    USE_VELOCITY_DECOMPOSITION: false
+    USE_REL_VELOCITY_DECOMPOSITION: false
+    USE_VELOCITY_OFFSET: false
+    USE_REL_VELOCITY_OFFSET: false
+    NUM_FILTERS: [32]
+  # ------------------------
+  BACKBONE_3D:
+    NAME: PillarAttentionVectorized
+    ATTN_CHANNELS: 32
+    NUM_HEADS: 1
+    DROPOUT: 0.0
+    FFN_CHANNELS: 32
+    USE_LAYER_NORM: true
+  # ------------------------
+  MAP_TO_BEV:
+    NAME: PointPillarScatter
+    NUM_BEV_FEATURES: 32
+  # ------------------------
+  BACKBONE_2D:
+    NAME: SparseBaseBEVBackbone
+    SPARSE_BLOCKS: 2                   # block0/1 稀疏 (SubM/SparseConv2d), block2 起 dense
+    LAYER_NUMS: [3, 5, 5]
+    LAYER_STRIDES: [2, 2, 2]
+    NUM_FILTERS: [32, 32, 32]          # B32: 64→32
+    UPSAMPLE_STRIDES: [1, 2, 4]
+    NUM_UPSAMPLE_FILTERS: [32, 32, 32] # 拼接后 96ch → head shared_conv
+  # ------------------------
+  DENSE_HEAD:
+    NAME: TransformCenterHeadMulti        # 多类别: 4 通道 hm + 8-cat(offset2+log_lw2+sin_cos2+vel2)
+    SHARE_CONV_CHANNEL: 32               # head32: 内部 trunk 32 宽, freespace 头 IN_CHANNELS 同值
+    TASKS:
+    - num_class: 4
+      class_names: ['1', '2', '3', '5']
+    CODE_WEIGHTS: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]   # reg2+dim2+rot2+vel2 = 8
+    COMMON_HEADS:
+      reg: [2, 2]
+      dim: [2, 2]
+      rot: [2, 2]
+      vel: [2, 2]
+    ANCHOR_BOTTOM_HEIGHTS: [-0.75, -0.85, -0.85, -1.5]       # 2D 口径: z 按类填 anchor 底高(Car/Ped/Cyc/Large)
+    WEIGHT: 1.0
+    OUT_SIZE_FACTOR: 2
+    NMS_CONFIG:
+      NMS_TYPE: velocity_ellipse        # 与基线 gt548 同口径
+      NMS_ELLIPSE_LENGTH: 5.0
+      NMS_ELLIPSE_WIDTH: 2.0
+      NMS_ELLIPSE_THRESH: 1.5
+      NMS_ELLIPSE_MIN_SPEED: 0.5
+      NMS_ELLIPSE_FALLBACK_RADIUS: 1.0
+      NMS_PRE_MAXSIZE: 4096
+      NMS_POST_MAXSIZE: 40
+    SCORE_THRESHOLD: 0.2
+    POST_CENTER_LIMIT_RANGE: [0, -20, -10, 380, 20, 10]
+  # ------------------------
+  POST_PROCESSING:
+    RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+    SCORE_THRESH: 0.2
+    OUTPUT_RAW_SCORE: false
+    EVAL_METRIC: kitti                  # 多类别走 IoU AP(center_distance 是 classless 口径);dataset.evaluation 任意非 center_distance 值走 kitti_msr 分支
+    CENTER_DISTANCE_THRESHOLDS_M: [0.5, 1.0, 2.0]
+    NMS_CONFIG:
+      MULTI_CLASSES_NMS: true
+      NMS_TYPE: nms_gpu
+      NMS_THRESH: 0.1
+      NMS_PRE_MAXSIZE: 4096
+      NMS_POST_MAXSIZE: 500
+
+# ============================================================================================================================
+OPTIMIZATION:
+  FIX_RANDOM_SEED: true
+  BATCH_SIZE_PER_GPU: 8       # RTX 3070 Ti 8GB; OOM 则降 4(item69 基线口径)
+  NUM_EPOCHS: 100
+  eval_interval: 100
+  early_stop:
+    enabled: false
+  OPTIMIZER: adam_onecycle
+  LR: 0.003
+  WEIGHT_DECAY: 0.01
+  MOMENTUM: 0.9
+  MOMS: [0.95, 0.85]
+  PCT_START: 0.4
+  DIV_FACTOR: 10
+  DECAY_STEP_LIST: [35, 45]
+  LR_DECAY: 0.1
+  LR_CLIP: 1.0e-07
+  LR_WARMUP: false
+  GRAD_NORM_CLIP: 10

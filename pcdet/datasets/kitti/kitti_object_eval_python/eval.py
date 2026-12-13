@@ -843,6 +843,10 @@ MSR_CLASS_TO_NAME = {
 }
 # MSR type id 别名 (MsrDataset CLASS_NAMES 传入 '1'/'2'/'4'/'5'/'7')
 MSR_NAME_ALIASES = {'1': 0, '2': 1, '4': 2, '5': 5, '7': 6}
+# gt548_normal(548_DATASETv3) type id → 语义类索引(框尺寸实测标定):
+#   1=vehicle→Car(0)  2=pedestrian→Pedestrian(1)  3=cyclist(bicycle/motorcycle)→Cyclist(2)
+#   5=large_vehicle→Truck(5)  7=other→StaticObject(6); 旧 '3'=Vehicle(7) 的 v3 MSR 口径不适用于 gt548
+GT548_NAME_ALIASES = {'1': 0, '2': 1, '3': 2, '5': 5, '7': 6}
 # 工作点匹配阈值: 类索引 -> (bev, 3d), 同 get_msr_eval_result 的 overlap_msr 表
 MSR_MISS_FALSE_OVERLAP = {
     0: (0.5, 0.25), 1: (0.25, 0.25), 2: (0.25, 0.25),
@@ -850,13 +854,15 @@ MSR_MISS_FALSE_OVERLAP = {
 }
 
 
-def get_msr_miss_false_result(gt_annos, dt_annos, current_classes):
+def get_msr_miss_false_result(gt_annos, dt_annos, current_classes, name_aliases=None):
     """
     工作点漏检/误检率: pooled 全帧贪心 IoU 匹配 (det score 降序, 与 AP 同 IoU 路径) → miss=ΣFN/ΣGT, false=ΣFP/Σdet, bev/3d 双口径 per-class + mean
     """
     # 类名(语义名或数字别名) → 类索引; 小写比较与 clean_data 口径一致
+    # name_aliases: 数据集侧可传自己的 type-id→类索引表(如 gt548 的 GT548_NAME_ALIASES), 缺省 MSR 旧表
+    aliases = MSR_NAME_ALIASES if name_aliases is None else name_aliases
     name_to_class = {v.lower(): k for k, v in MSR_CLASS_TO_NAME.items()}
-    name_to_class.update(MSR_NAME_ALIASES)
+    name_to_class.update(aliases)
     if not isinstance(current_classes, (list, tuple)):
         current_classes = [current_classes]
     cls_ids = [name_to_class[c.lower()] if isinstance(c, str) else c
@@ -875,7 +881,7 @@ def get_msr_miss_false_result(gt_annos, dt_annos, current_classes):
         ti = 0 if metric_name == 'bev' else 1
         # 类索引 → 阈值 与 合法名集合 (语义名 + 数字别名), 供逐帧名过滤
         thr_of = {c: MSR_MISS_FALSE_OVERLAP[c][ti] for c in cls_ids}
-        names_of = {c: {MSR_CLASS_TO_NAME[c].lower()} | {a for a, v in MSR_NAME_ALIASES.items() if v == c}
+        names_of = {c: {MSR_CLASS_TO_NAME[c].lower()} | {a for a, v in aliases.items() if v == c}
                     for c in cls_ids}
         counts = {c: {'gt': 0, 'dt': 0, 'tp': 0} for c in cls_ids}
         for fi, (gt_anno, dt_anno) in enumerate(zip(gt_annos, dt_annos)):
@@ -913,7 +919,7 @@ def get_msr_miss_false_result(gt_annos, dt_annos, current_classes):
     return result, ret_dict
 
 
-def get_msr_eval_result(gt_annos, dt_annos, current_classes, PR_detail_dict=None):
+def get_msr_eval_result(gt_annos, dt_annos, current_classes, PR_detail_dict=None, name_aliases=None):
     # MSR(无图像/occlusion): 仿 vod_eval 全难度并列;anno name 用语义类名
     # (Car/Pedestrian/Cyclist/Truck/StaticObject,由 MsrDataset 从 type id 映射)。
     # 阈值: [bbox, bev, 3d] × [Car, Pedestrian, Cyclist, Truck, StaticObject],bbox 行无图像不适用,与 bev 同值占位。
@@ -925,9 +931,11 @@ def get_msr_eval_result(gt_annos, dt_annos, current_classes, PR_detail_dict=None
     ])
     min_overlaps = overlap_msr[None, ...]
     class_to_name = MSR_CLASS_TO_NAME   # 映射表提为模块常量, 与 get_msr_miss_false_result 共用
-    # MSR type id 别名(MsrDataset CLASS_NAMES 传入 '1'/'2'/'4'/'5'/'7')
+    # MSR type id 别名(MsrDataset CLASS_NAMES 传入 '1'/'2'/'4'/'5'/'7');
+    # name_aliases: 数据集侧可传自己的 type-id→类索引表(如 gt548 的 GT548_NAME_ALIASES)
+    aliases = MSR_NAME_ALIASES if name_aliases is None else name_aliases
     name_to_class = {v: n for n, v in class_to_name.items()}
-    name_to_class.update(MSR_NAME_ALIASES)
+    name_to_class.update(aliases)
     if not isinstance(current_classes, (list, tuple)):
         current_classes = [current_classes]
     current_classes_int = []
