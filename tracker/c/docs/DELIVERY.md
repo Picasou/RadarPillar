@@ -1,4 +1,25 @@
-# tracker C 交付说明（2026-12-07，item 35：第一阶段单核端到端 + 第二阶段多核调度）
+# tracker C 交付说明
+
+## 2026-12-08：完整模型包与显式检测后处理接入（item 41）
+
+新完整雷达柱检测基础模型包（gt548_normal，对应目录 `model/gt548_full`）已接入生产 loader，
+30-op 模型图止于 logits；`src/trk_postprocess.c` 绑定全部 metadata 阈值后显式调用 nn_com ellipse NMS，
+旧 31-op 包走明确 legacy 分支且不重复后处理。
+
+- 扩展描述严格解析与容量/参数/权重完整性校验，不静默跳过未知或半缺描述。
+- buffer 0 与其它复用 buffer 均有独立 owner，点云复制、每帧动态形状/坐标链复位，Fault 与零检测区分。
+- 稀疏合成图经过同一生产加载绑定路径，动态坐标/行数变化可恢复；多核稀疏图明确串行回退。
+- 默认部署验证档保持 512；另有独立输出目录的 1024 host 兼容性档，不代表 F2H 容量选择。
+- 路边91帧最大柱数355；切入302帧最大595、2帧超过512，首超限为序号130/source52563、M564。
+  因此512档切入回放 exit5，不能声称该档完成393帧。
+
+格式、内存与支持边界见 [MODEL_PACK.md](MODEL_PACK.md)，最终命令/退出码/覆盖数与限制见
+[MODEL_PACK_REPORT.md](MODEL_PACK_REPORT.md)，同步来源 SHA256 见 `MODEL_PACK_MANIFEST.json`。
+0101/0201公开 ABI、golden 和只读依赖源保持不变；未训练、未 commit/push、未上板，不给 A53/F2H 性能承诺。
+
+---
+
+## 历史交付（2026-12-07，item 35；以下数值与限制以当时版本为准）
 
 ## 代码在哪
 

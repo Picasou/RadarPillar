@@ -4,8 +4,9 @@
 // sparse_subm: SubM 3×3 与 stride 2 共用的 gather → GEMM → scatter-add
 
 /*____________________ function _____________________*/
-static u8_t sparse_out_coords(Nnc_Ctx_t* ctx, const Nnc_SparseConvParam_t* p, u32_t hout,
-                              u32_t wout, u16_t* outCoords, u32_t outCap, u32_t* numOut)
+// 输出格并集 → 规范序 outCoords; aarch64 的 sparse_*_neon 复用本函数, 保证坐标逐位一致
+u8_t nnc_sparse_out_coords(Nnc_Ctx_t* ctx, const Nnc_SparseConvParam_t* p, u32_t hout,
+                           u32_t wout, u16_t* outCoords, u32_t outCap, u32_t* numOut)
 {
     u16_t* mapOut = ctx->sparseMapOut;
     u32_t outCells = hout * wout;
@@ -163,7 +164,7 @@ u8_t nnc_sparse_conv_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u
         {
             return FALSE;
         }
-        if (sparse_out_coords(ctx, p, hout, wout, outCoords, outCap, &nout) == FALSE)
+        if (nnc_sparse_out_coords(ctx, p, hout, wout, outCoords, outCap, &nout) == FALSE)
         {
             return FALSE;
         }
@@ -175,7 +176,7 @@ u8_t nnc_sparse_conv_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u
     }
     memset(out, 0, sizeof(f32_t) * (size_t)nout * cout);
 
-    wt = ctx->im2col;   // 借 im2col 作权重重排区 (cout×cin), 与 conv2d 不并发
+    wt = ctx->ws.im2col;   // 借 im2col 作权重重排区 (cout×cin), 与 conv2d 不并发
     for (kv = 0u; kv < (k * k); kv++)
     {
         u32_t ci;
@@ -223,10 +224,10 @@ u8_t nnc_sparse_conv_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u
                 }
                 j = (u32_t)tv - 1u;
             }
-            nnc_gemm_ref(wt, &in[i * cin], ctx->convOut, cout, 1u, cin);
+            nnc_gemm_ref(wt, &in[i * cin], ctx->ws.convOut, cout, 1u, cin);
             for (co = 0u; co < cout; co++)
             {
-                out[j * cout + co] += ctx->convOut[co];
+                out[j * cout + co] += ctx->ws.convOut[co];
             }
         }
     }
@@ -243,9 +244,9 @@ u8_t nnc_sparse_conv_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u
     return TRUE;
 }
 
-u8_t nnc_sparse_subm(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u32_t num,
-                     const Nnc_SparseConvParam_t* p, f32_t* out, u16_t* outCoords,
-                     u32_t outCap, u32_t* numOut)
+u8_t nnc_sparse_subm_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u32_t num,
+                         const Nnc_SparseConvParam_t* p, f32_t* out, u16_t* outCoords,
+                         u32_t outCap, u32_t* numOut)
 {
     if ((p == NULL) || (p->subm == 0u))
     {

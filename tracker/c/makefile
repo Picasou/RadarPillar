@@ -9,6 +9,14 @@
 ARCH ?= x86_64
 export ARCH
 
+# 默认部署512; 1024仅host兼容性验证, 使用独立对象/库/runner避免上下文布局混链
+ATTN_MAX_M ?= 512
+export ATTN_MAX_M
+ifneq ($(filter $(ATTN_MAX_M),512 1024),$(ATTN_MAX_M))
+$(error ATTN_MAX_M只接受512或1024)
+endif
+PROFILE_SUFFIX = $(if $(filter 512,$(ATTN_MAX_M)),,_m$(ATTN_MAX_M))
+
 XILINX_BIN = /home/admin/sdk_axu4ev/sysroots/x86_64-petalinux-linux/usr/bin/aarch64-xilinx-linux
 SYSROOT    = /home/admin/sdk_axu4ev/sysroots/cortexa72-cortexa53-xilinx-linux
 
@@ -28,18 +36,18 @@ $(error 不支持的 ARCH=$(ARCH), 只接受 x86_64 或 aarch64)
 endif
 
 WARN        = -Wall -Wextra -Werror=sign-compare -Werror=old-style-declaration
-BASE_CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L -pthread $(WARN) $(ARCH_CFLAGS) -I./inc -I../nn_com/include
+BASE_CFLAGS = -std=c99 -D_POSIX_C_SOURCE=200809L -pthread $(WARN) $(ARCH_CFLAGS) -DNNC_ATTN_MAX_M=$(ATTN_MAX_M) -I./inc -I../nn_com/include
 
 ###################################################################################
 # 产物与依赖
 ###################################################################################
-BUILD_DIR  = ./build/$(ARCH)
+BUILD_DIR  = ./build/$(ARCH)$(PROFILE_SUFFIX)
 OBJ_DIR    = $(BUILD_DIR)/obj
 TRK_LIB    = $(BUILD_DIR)/libtrk.a
 TRK_MAIN   = $(BUILD_DIR)/trk_replay
 TRK_TEST   = $(BUILD_DIR)/trk_contract_test
 TRK_APITST = $(BUILD_DIR)/trk_api_test
-NNC_LIB    = ../nn_com/build/$(ARCH)/libnnc.a
+NNC_LIB    = ../nn_com/build/$(ARCH)$(PROFILE_SUFFIX)/libnnc.a
 MODEL_DIR ?= ./model/gt548_normal
 
 ###################################################################################
@@ -49,6 +57,7 @@ TRK_SOURCES = \
     src/trk_util.c \
     src/trk_cfg.c \
     src/trk_model_pack.c \
+    src/trk_postprocess.c \
     src/trk_platform.c \
     src/trk_sched.c \
     src/trk_replay.c \
@@ -67,7 +76,36 @@ TRK_OBJECTS = $(addprefix $(OBJ_DIR)/, $(TRK_SOURCES:.c=.o))
 ###################################################################################
 # 构建
 ###################################################################################
-all: $(TRK_LIB) $(TRK_MAIN) $(TRK_TEST) $(TRK_APITST)
+all: $(TRK_LIB) $(TRK_MAIN) $(TRK_TEST) $(TRK_APITST) $(BUILD_DIR)/trk_model_pack_test $(BUILD_DIR)/trk_model_parity_test $(BUILD_DIR)/trk_postprocess_test $(BUILD_DIR)/trk_model_runtime_test $(BUILD_DIR)/trk_sparse_runtime_test $(BUILD_DIR)/trk_replay_pillars $(BUILD_DIR)/trk_model_quant_test $(BUILD_DIR)/trk_three_branch_run $(BUILD_DIR)/trk_three_branch_bench
+
+$(BUILD_DIR)/trk_three_branch_run: $(OBJ_DIR)/test/trk_three_branch_run.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(BUILD_DIR)/trk_three_branch_bench: $(OBJ_DIR)/test/trk_three_branch_bench.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(BUILD_DIR)/trk_model_quant_test: $(OBJ_DIR)/test/trk_model_quant_test.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(BUILD_DIR)/trk_replay_pillars: $(OBJ_DIR)/test/trk_replay_pillars.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(BUILD_DIR)/trk_sparse_runtime_test: $(OBJ_DIR)/test/trk_sparse_runtime_test.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(BUILD_DIR)/trk_postprocess_test: $(OBJ_DIR)/test/trk_postprocess_test.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(BUILD_DIR)/trk_model_runtime_test: $(OBJ_DIR)/test/trk_model_runtime_test.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(TRK_OBJECTS) $(OBJ_DIR)/src/trk_main.o $(OBJ_DIR)/test/trk_api_test.o $(OBJ_DIR)/test/trk_model_parity_test.o $(OBJ_DIR)/test/trk_model_pack_test.o $(OBJ_DIR)/test/trk_postprocess_test.o $(OBJ_DIR)/test/trk_model_runtime_test.o $(OBJ_DIR)/test/trk_sparse_runtime_test.o $(OBJ_DIR)/test/trk_replay_pillars.o $(OBJ_DIR)/test/trk_model_quant_test.o $(OBJ_DIR)/test/trk_three_branch_run.o $(OBJ_DIR)/test/trk_three_branch_bench.o: $(wildcard inc/*.h) $(wildcard ../nn_com/include/*.h)
+
+$(BUILD_DIR)/trk_model_pack_test: $(OBJ_DIR)/test/trk_model_pack_test.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(BUILD_DIR)/trk_model_parity_test: $(OBJ_DIR)/test/trk_model_parity_test.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
 
 $(OBJ_DIR)/src/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -136,7 +174,7 @@ test: contract apitest
 ###################################################################################
 clean:
 	@echo '[trk] 清理 build/$(ARCH)'
-	@rm -rf ./build/$(ARCH)
+	@rm -rf $(BUILD_DIR)
 
 help:
 	@echo '********************************************************************************'

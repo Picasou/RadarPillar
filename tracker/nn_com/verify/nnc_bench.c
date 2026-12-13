@@ -57,7 +57,7 @@ int main(int argc, char** argv)
 
     (void)argc;
     (void)argv;
-    nnc_init(&gCtx);
+    nnc_init_std(&gCtx);
     printf("# nn_com bench: x86 相对参考, 对 A53 无可迁移性\n");
 
     // gemm
@@ -128,7 +128,7 @@ int main(int argc, char** argv)
             t0 = nnc_time_ns();
             for (r = 0u; r < reps; r++)
             {
-                nnc_conv2d(&gCtx, &in, &out, &p);
+                nnc_conv2d(&gCtx.ws, &in, &out, &p);
             }
             t1 = nnc_time_ns();
             bench_line("conv2d 32x80x200 k3s2", (double)cout * ho * wo * 9.0 * cin,
@@ -179,7 +179,7 @@ int main(int argc, char** argv)
             t0 = nnc_time_ns();
             for (r = 0u; r < reps; r++)
             {
-                nnc_conv2d(&gCtx, &in, &out, &p);
+                nnc_conv2d(&gCtx.ws, &in, &out, &p);
             }
             t1 = nnc_time_ns();
             bench_line("conv2d 192x80x200 k3s1", (double)cout * h * w * 9.0 * cin,
@@ -230,7 +230,7 @@ int main(int argc, char** argv)
             t0 = nnc_time_ns();
             for (r = 0u; r < reps; r++)
             {
-                nnc_convtranspose2d(&gCtx, &in, &out, &p);
+                nnc_convtranspose2d(&gCtx.ws, &in, &out, &p);
             }
             t1 = nnc_time_ns();
             bench_line("convT 64x40x100 k2s2", (double)cin * cout * 4u * h * w,
@@ -292,7 +292,7 @@ int main(int argc, char** argv)
             t0 = nnc_time_ns();
             for (r = 0u; r < reps; r++)
             {
-                nnc_attention(&gCtx, feat, mm, &p);
+                nnc_attention(&gCtx.ws, feat, mm, &p);
             }
             t1 = nnc_time_ns();
             bench_line("attention M512 D32", (double)mm * ((2.0 * mm * d) + (4.0 * d * d) + (2.0 * d * f)),

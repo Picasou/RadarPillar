@@ -9,15 +9,19 @@
 #define SCHED_KTILE  (64u)   // attention scores 分块宽度, 与 nnc_attention_ref 一致
 
 /*____________________ data _________________________*/
-// 工作线程私有 scratch 上下文 (im2col/convOut/vfe*/attn*); [0] 不用, 主线程直接用 ctx
-static Nnc_Ctx_t* gThrCtx[TRK_CORE_MAX];
+// 每核小型工作区 (阶段 scratch union + 量化 tile); 主线程用 ctx->ws, 共享 attention 区
+static Nnc_Workspace_t gThrWs[TRK_CORE_MAX];
+static void* gThrMem[TRK_CORE_MAX];    // 每核块 [64B canary | tile/scratch | 64B canary]
+static size_t gThrBytes[TRK_CORE_MAX];
 static u32_t gThrNum;
+#define SCHED_CANARY_BYTE (0xA5u)
+#define SCHED_CANARY_LEN  (64u)
 
 /*____________________ function _____________________*/
-// 线程 tid 的 scratch 上下文
-static Nnc_Ctx_t* schedTc(Nnc_Ctx_t* ctx, u32_t tid)
+// 线程 tid 的工作区视图: 0 号即共享 ctx->ws (同一 tile 接口)
+static Nnc_Workspace_t* schedWs(Nnc_Ctx_t* ctx, u32_t tid)
 {
-    return (tid == 0u) ? ctx : gThrCtx[tid];
+    return (tid == 0u) ? &ctx->ws : &gThrWs[tid];
 }
 
 // buf 有效容量, 与 nnc_net_run 的 net_cap 同口径
@@ -67,8 +71,8 @@ static void schedVfeRows(void* va, u32_t tid, u32_t b, u32_t e)
     VfeArg_t* a = (VfeArg_t*)va;
     u32_t c = a->p->cout;
 
-    if (nnc_vfe(schedTc(a->ctx, tid), a->pts, &a->pillars[b], e - b, a->p,
-                &a->out[(size_t)b * (size_t)c]) == FALSE)
+    if (nnc_vfe(schedWs(a->ctx, tid), a->pts, &a->pillars[b], e - b, a->p,
+                &a->ctx->geo, &a->out[(size_t)b * (size_t)c]) == FALSE)
     {
         a->base.err[tid] = 1u;
     }
@@ -97,7 +101,7 @@ static void schedAttnQkv(void* va, u32_t tid, u32_t b, u32_t e)
     (void)tid;
     for (i = b; i < e; i++)
     {
-        nnc_linear_row(&a->feat[i * d], &a->ctx->attnQkv[i * 3u * d], a->p->wqkv, a->p->bqkv,
+        nnc_linear_row(&a->feat[i * d], &a->ctx->ws.attnQkv[i * 3u * d], a->p->wqkv, a->p->bqkv,
                        d, 3u * d);
     }
 }
@@ -116,8 +120,8 @@ static void schedAttnKv(void* va, u32_t tid, u32_t b, u32_t e)
     {
         for (c = 0u; c < d; c++)
         {
-            a->ctx->attnKt[c * m + j] = a->ctx->attnQkv[j * 3u * d + d + c] * NNC_ATTN_SCALE;
-            a->ctx->attnVp[j * d + c] = a->ctx->attnQkv[j * 3u * d + 2u * d + c];
+            a->ctx->ws.attnKt[c * m + j] = a->ctx->ws.attnQkv[j * 3u * d + d + c] * NNC_ATTN_SCALE;
+            a->ctx->ws.attnVp[j * d + c] = a->ctx->ws.attnQkv[j * 3u * d + 2u * d + c];
         }
     }
 }
@@ -130,14 +134,14 @@ static void schedAttnRows(void* va, u32_t tid, u32_t b, u32_t e)
     u32_t m = a->m;
     u32_t d = p->d;
     u32_t f = p->f;
-    f32_t* row = schedTc(a->ctx, tid)->attnRow;
-    f32_t* kt = a->ctx->attnKt;
-    f32_t* vp = a->ctx->attnVp;
+    f32_t* row = schedWs(a->ctx, tid)->attnRow;
+    f32_t* kt = a->ctx->ws.attnKt;
+    f32_t* vp = a->ctx->ws.attnVp;
     u32_t i;
 
     for (i = b; i < e; i++)
     {
-        const f32_t* qrow = &a->ctx->attnQkv[i * 3u * d];
+        const f32_t* qrow = &a->ctx->ws.attnQkv[i * 3u * d];
         f32_t attn[NNC_ATTN_D];
         f32_t x1[NNC_ATTN_D];
         f32_t tmp[NNC_ATTN_D];
@@ -330,6 +334,66 @@ static u8_t schedScatter(Nnc_Ctx_t* ctx, const Nnc_Pillar_t* pillars, u32_t num,
     return schedOk(&a.base);
 }
 
+// 融合 Scatter+Quantize 的零区: 按字节写 zp, 与逐元素量化 0 恒等
+static void schedScatterQuantZero(void* va, u32_t tid, u32_t b, u32_t e)
+{
+    ScatArg_t* a = (ScatArg_t*)va;
+
+    (void)tid;
+    memset((u8_t*)a->out->data + b, (int)(a->out->zeroPoint & 0xFFu), (size_t)(e - b));
+}
+
+// 按柱并行量化填图: 各柱输出格互不相交, 与单核逐字节一致
+static void schedScatterQuantRows(void* va, u32_t tid, u32_t b, u32_t e)
+{
+    ScatArg_t* a = (ScatArg_t*)va;
+    Nnc_Tensor_t* out = a->out;
+    u32_t plane = out->h * out->w;
+    u8_t* dst = (u8_t*)out->data;
+    u32_t m;
+
+    for (m = b; m < e; m++)
+    {
+        s32_t x = a->pillars[m].x;
+        s32_t y = a->pillars[m].y;
+        u32_t base;
+        const f32_t* src;
+        u32_t c;
+
+        if ((x < 0) || (x >= (s32_t)out->w) || (y < 0) || (y >= (s32_t)out->h))
+        {
+            a->base.err[tid] = 1u;
+            return;
+        }
+        base = (u32_t)y * out->w + (u32_t)x;
+        src = &a->feat[m * out->c];
+        for (c = 0u; c < out->c; c++)
+        {
+            if (!nnc_quantize_f32(src[c], out->scale, (s32_t)out->zeroPoint,
+                                  &dst[c * plane + base]))
+            {
+                a->base.err[tid] = 1u;
+                return;
+            }
+        }
+    }
+}
+
+static u8_t schedScatterQuant(Nnc_Ctx_t* ctx, const Nnc_Pillar_t* pillars, u32_t num,
+                              const f32_t* feat, Nnc_Tensor_t* out)
+{
+    ScatArg_t a;
+
+    (void)ctx;
+    memset(&a, 0, sizeof(a));
+    a.pillars = pillars;
+    a.feat = feat;
+    a.out = out;
+    Trk_PlatRun(schedScatterQuantZero, &a, out->c * out->h * out->w);
+    Trk_PlatRun(schedScatterQuantRows, &a, num);
+    return schedOk(&a.base);
+}
+
 /*____________________ conv2d ________________________*/
 typedef struct
 {
@@ -346,7 +410,7 @@ typedef struct
 static void schedConvRows(void* va, u32_t tid, u32_t ho0, u32_t ho1)
 {
     ConvArg_t* a = (ConvArg_t*)va;
-    Nnc_Ctx_t* tc = schedTc(a->ctx, tid);
+    Nnc_Workspace_t* tc = schedWs(a->ctx, tid);
     const Nnc_Tensor_t* in = a->in;
     const Nnc_ConvParam_t* p = a->p;
     u32_t cin = p->cin;
@@ -443,7 +507,7 @@ typedef struct
 static void schedConvTBlocks(void* va, u32_t tid, u32_t b, u32_t e)
 {
     ConvTArg_t* a = (ConvTArg_t*)va;
-    Nnc_Ctx_t* tc = schedTc(a->ctx, tid);
+    Nnc_Workspace_t* tc = schedWs(a->ctx, tid);
     const Nnc_ConvParam_t* p = a->p;
     const f32_t* in = a->in->data;
     u32_t cin = p->cin;
@@ -588,6 +652,33 @@ static void schedAddElems(void* va, u32_t tid, u32_t b, u32_t e)
     }
 }
 
+/*____________________ quant conv ____________________*/
+typedef struct
+{
+    SchedArg_t base;
+    Nnc_Ctx_t* ctx;
+    const Nnc_Tensor_t* in;
+    Nnc_Tensor_t* out;
+    const Nnc_QConvParam_t* p;
+} QConvArg_t;
+
+// 每核只用自己的小 tile 工作区, 块分配在 nnc_qconv_run 内按 (tid, coreNum) 静态划分
+static void schedQConv(void* va, u32_t tid, u32_t b, u32_t e)
+{
+    QConvArg_t* a = (QConvArg_t*)va;
+    Nnc_Workspace_t* ws = schedWs(a->ctx, tid);
+    u32_t t;
+
+    for (t = b; t < e; t++)
+    {
+        if (nnc_qconv_run(a->p, a->in->data, (u8_t*)a->out->data, ws->tile, ws->capacity,
+                          ws->positions, ws->channels, ws->reduction, tid, gThrNum) == 0)
+        {
+            a->base.err[tid] = 1u;
+        }
+    }
+}
+
 /*____________________ dispatch _______________________*/
 // 单个算子: 校验/形状回写与 nnc_net_run 一致, 可并行部分走 Trk_PlatRun
 static u8_t schedOpRun(Nnc_Ctx_t* ctx, const Nnc_OpEntry_t* e)
@@ -672,7 +763,7 @@ static u8_t schedOpRun(Nnc_Ctx_t* ctx, const Nnc_OpEntry_t* e)
                 return FALSE;
             }
 #if defined(NNC_USE_NEON)
-            return nnc_attention(ctx, in0->data, in0->h, p);
+            return nnc_attention(&ctx->ws, in0->data, in0->h, p);
 #else
             return schedAttention(ctx, in0->data, in0->h, p);
 #endif
@@ -684,6 +775,16 @@ static u8_t schedOpRun(Nnc_Ctx_t* ctx, const Nnc_OpEntry_t* e)
                 return FALSE;
             }
             return schedScatter(ctx, ctx->pillar, ctx->pillarNum, in0->data, out);
+
+        case NNC_OP_SCATTER_U8:
+            if ((in0 == NULL) || (out == NULL) || (in0->dtype != NNC_DTYPE_F32) ||
+                (out->dtype != NNC_DTYPE_U8) || (in0->c != out->c) ||
+                (out->c != NNC_SPATIAL_C) || (out->h != ctx->geo.gridY) ||
+                (out->w != ctx->geo.gridX))
+            {
+                return FALSE;
+            }
+            return schedScatterQuant(ctx, ctx->pillar, ctx->pillarNum, in0->data, out);
 
         case NNC_OP_CONV2D:
         case NNC_OP_CONVTRANSPOSE2D:
@@ -697,10 +798,45 @@ static u8_t schedOpRun(Nnc_Ctx_t* ctx, const Nnc_OpEntry_t* e)
             {
                 return FALSE;
             }
-            p = &ctx->param.conv[e->param];
             if ((in0 == NULL) || (out == NULL) || (out->data == NULL) ||
-                (in0->data == NULL) || (p->w == NULL) || (p->b == NULL) ||
-                (in0->c != p->cin))
+                (in0->data == NULL))
+            {
+                return FALSE;
+            }
+            // 量化输入走共享整数后端 + 本核小 tile, 与 FP32 路径同一算子表/几何校验
+            if (in0->dtype != NNC_DTYPE_F32)
+            {
+                const Nnc_QConvParam_t* q = &ctx->param.qconv[e->param];
+                QConvArg_t a;
+
+                if (q->transposed != 0u)
+                {
+                    hout = in0->h * q->k;
+                    wout = in0->w * q->k;
+                }
+                else
+                {
+                    hout = nnc_conv_out_size(in0->h, q->k, q->stride, q->pad);
+                    wout = nnc_conv_out_size(in0->w, q->k, q->stride, q->pad);
+                }
+                need = (u64_t)q->cout * (u64_t)hout * (u64_t)wout;
+                if ((hout == 0u) || (wout == 0u) || (need > schedCap(out)) ||
+                    (in0->c != q->cin) || (out->c != q->cout))
+                {
+                    return FALSE;
+                }
+                out->h = hout;
+                out->w = wout;
+                memset(&a, 0, sizeof(a));
+                a.ctx = ctx;
+                a.in = in0;
+                a.out = out;
+                a.p = q;
+                Trk_PlatRun(schedQConv, &a, gThrNum);
+                return schedOk(&a.base);
+            }
+            p = &ctx->param.conv[e->param];
+            if ((p->w == NULL) || (p->b == NULL) || (in0->c != p->cin))
             {
                 return FALSE;
             }
@@ -786,6 +922,26 @@ static u8_t schedOpRun(Nnc_Ctx_t* ctx, const Nnc_OpEntry_t* e)
             return ok;
         }
 
+        case NNC_OP_QUANTIZE:
+            if ((in0 == NULL) || (out == NULL))
+            {
+                return FALSE;
+            }
+            out->c = in0->c;
+            out->h = in0->h;
+            out->w = in0->w;
+            return nnc_quantize(ctx, in0, out);
+
+        case NNC_OP_DEQUANTIZE:
+            if ((in0 == NULL) || (out == NULL))
+            {
+                return FALSE;
+            }
+            out->c = in0->c;
+            out->h = in0->h;
+            out->w = in0->w;
+            return nnc_dequantize(ctx, in0, out);
+
         case NNC_OP_CONCAT:
         {
             CatArg_t a;
@@ -829,6 +985,14 @@ static u8_t schedOpRun(Nnc_Ctx_t* ctx, const Nnc_OpEntry_t* e)
             out->c = totalC;
             out->h = a.in[0]->h;
             out->w = a.in[0]->w;
+            if (out->dtype == NNC_DTYPE_U8)
+            {
+                // 量化 Concat: 各输入按离线比例对齐, 单次 RNE; 逐字节与 nnc_net_run 一致
+                u32_t opIndex = (u32_t)(e - ctx->ops);
+                const Nnc_QConcatParam_t* qc = &ctx->param.qconcat[opIndex];
+
+                return nnc_concat_quant(ctx, a.in, num, out, qc->mult, qc->shift);
+            }
             a.num = num;
             a.plane = out->h * out->w;
             a.out = out->data;
@@ -878,18 +1042,23 @@ static u8_t schedOpRun(Nnc_Ctx_t* ctx, const Nnc_OpEntry_t* e)
                                           &ctx->detNum);
 
         default:
-            // 稀疏算子未纳入多核调度: 保持失败而非静默走单核, 由上层日志暴露
+            // 未知算子必须失败; 支持的稀疏图已在入口明确串行回退
             Trk_Log(TRK_LOG_ERR, "sched: op=%d 不支持多核调度", (int)e->op);
             return FALSE;
     }
 }
 
-// 按需分配 worker scratch 上下文 (含 64 B 对齐的 nn_com 工作区)
-static u8_t schedEnsureCtx(u32_t coreNum)
+// 按需分配每核小型工作区: 只含阶段 scratch union + tile, 前后各 64B canary
+static u8_t schedEnsureWs(Nnc_Ctx_t* ctx, u32_t coreNum)
 {
     u32_t i;
+    size_t coreBytes = nnc_workspace_core_bytes(ctx);
 
-    if (gThrNum == coreNum)
+    if (!coreBytes)
+    {
+        return FALSE;
+    }
+    if ((gThrNum == coreNum) && (gThrBytes[1] == coreBytes))
     {
         return TRUE;
     }
@@ -897,18 +1066,43 @@ static u8_t schedEnsureCtx(u32_t coreNum)
     for (i = 1u; i < coreNum; i++)
     {
         void* p = NULL;
-        Nnc_Ctx_t* tc;
 
-        if (posix_memalign(&p, 64u, sizeof(Nnc_Ctx_t)) != 0)
+        if (posix_memalign(&p, 64u, coreBytes + 2u * SCHED_CANARY_LEN) != 0)
         {
             Trk_SchedDeinit();
             return FALSE;
         }
-        tc = (Nnc_Ctx_t*)p;
-        memset(tc, 0, sizeof(Nnc_Ctx_t));
-        gThrCtx[i] = tc;
+        memset(p, SCHED_CANARY_BYTE, coreBytes + 2u * SCHED_CANARY_LEN);
+        if (!nnc_workspace_bind_core(ctx, &gThrWs[i], (u8_t*)p + SCHED_CANARY_LEN))
+        {
+            free(p);
+            Trk_SchedDeinit();
+            return FALSE;
+        }
+        gThrMem[i] = p;
+        gThrBytes[i] = coreBytes;
     }
     gThrNum = coreNum;
+    return TRUE;
+}
+
+// 每核 canary 未越界: 推理后检查, 任一破坏即 Fault
+static u8_t schedCanaryOk(void)
+{
+    u32_t i, j;
+
+    for (i = 1u; i < gThrNum; i++)
+    {
+        const u8_t* p = (const u8_t*)gThrMem[i];
+        for (j = 0u; j < SCHED_CANARY_LEN; j++)
+        {
+            if ((p[j] != SCHED_CANARY_BYTE) ||
+                (p[SCHED_CANARY_LEN + gThrBytes[i] + j] != SCHED_CANARY_BYTE))
+            {
+                return FALSE;
+            }
+        }
+    }
     return TRUE;
 }
 
@@ -938,17 +1132,36 @@ u8_t Trk_SchedRun(Nnc_Ctx_t* ctx, u32_t coreNum, u32_t coreMask)
         ctx->state = Nnc_State_Fault;
         return FALSE;
     }
-    if (schedEnsureCtx(coreNum) == FALSE)
+    // 新稀疏 op 先明确整图串行回退: 复用 nn_com 坐标继承状态机, 不伪装成并行完成
+    for (i = 0u; i < ctx->opNum; i++)
     {
-        Trk_Log(TRK_LOG_ERR, "sched: 线程工作区分配失败");
+        if ((ctx->ops[i].op >= NNC_OP_SPARSE_BUILD) &&
+            (ctx->ops[i].op <= NNC_OP_SPARSE_FROM_DENSE))
+        {
+            return nnc_net_run(ctx);
+        }
+    }
+    if (schedEnsureWs(ctx, coreNum) == FALSE)
+    {
+        Trk_Log(TRK_LOG_ERR, "sched: 每核工作区分配失败");
         return FALSE;
     }
     ctx->sparseSel = 0u;
     ctx->sparseHasCoord = 0u;
+    ctx->sparseNum = 0u;
 
     for (i = 0u; (i < ctx->opNum) && (ok != FALSE); i++)
     {
         ok = schedOpRun(ctx, &ctx->ops[i]);
+        if ((ok != FALSE) && (ctx->hook != NULL))
+        {
+            ctx->hook(ctx->hookArg, i);   // 与 nnc_net_run 同一测试侧观察点
+        }
+    }
+    if ((ok != FALSE) && !schedCanaryOk())
+    {
+        Trk_Log(TRK_LOG_ERR, "sched: 每核工作区 canary 越界");
+        ok = FALSE;
     }
     if (ok == FALSE)
     {
@@ -963,8 +1176,10 @@ void Trk_SchedDeinit(void)
 
     for (i = 1u; i < TRK_CORE_MAX; i++)
     {
-        free(gThrCtx[i]);
-        gThrCtx[i] = NULL;
+        free(gThrMem[i]);
+        gThrMem[i] = NULL;
+        gThrBytes[i] = 0u;
+        memset(&gThrWs[i], 0, sizeof(gThrWs[i]));
     }
     gThrNum = 0u;
 }

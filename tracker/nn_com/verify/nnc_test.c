@@ -523,6 +523,39 @@ static void neon_ref_line(FILE* rep, const char* op, const char* name, const f32
     printf("%-16s %-34s neon-ref max_abs %-14.6g %u/%u %s\n", op, name, maxAbs, (u32_t)pass,
            (u32_t)n, (ok == TRUE) ? "PASS" : "FAIL");
 }
+
+// 稀疏卷积的 NEON vs ref: 特征按同判据, 输出行数与 outCoords 须逐位一致
+static void neon_ref_sparse_line(FILE* rep, const char* op, const char* name, const f32_t* got,
+                                 const f32_t* ref, size_t n, u8_t refOk, u8_t coordsOk)
+{
+    double maxAbs = 0.0;
+    size_t pass = 0u;
+    u8_t ok = refOk;
+
+    if (ok == TRUE)
+    {
+        ok = cmp_f32(got, ref, n, 1e-5, 1e-5, &maxAbs, &pass);
+    }
+    if (coordsOk == FALSE)
+    {
+        ok = FALSE;
+    }
+    gNrCases++;
+    if (ok == TRUE)
+    {
+        gNrPass++;
+    }
+    else
+    {
+        gNrFail++;
+    }
+    fprintf(rep, "%-16s %-34s neon-ref max_abs %-14.6g %u/%u coords %s %s\n", op, name, maxAbs,
+            (u32_t)pass, (u32_t)n, (coordsOk == TRUE) ? "OK" : "DIFF",
+            (ok == TRUE) ? "PASS" : "FAIL");
+    printf("%-16s %-34s neon-ref max_abs %-14.6g %u/%u coords %s %s\n", op, name, maxAbs,
+           (u32_t)pass, (u32_t)n, (coordsOk == TRUE) ? "OK" : "DIFF",
+           (ok == TRUE) ? "PASS" : "FAIL");
+}
 #endif
 
 /*____________________ function _____________________*/
@@ -725,7 +758,7 @@ static int run_vfe(const Nnc_CaseMeta_t* m, const char* prefix, FILE* rep, const
     p.cout = NNC_VFE_OUT;
     p.w = (const f32_t*)(const void*)w;
     p.b = p.w + (NNC_VFE_OUT * NNC_VFE_IN);
-    ok = nnc_vfe(&gCtx, pts, pillars, b.m, &p, got);
+    ok = nnc_vfe(&gCtx.ws, pts, pillars, b.m, &p, &gCtx.geo, got);
     if (ok != TRUE)
     {
         line_out(rep, "vfe", name, 0.0, 0u, 1u, 0);
@@ -749,7 +782,7 @@ static int run_vfe(const Nnc_CaseMeta_t* m, const char* prefix, FILE* rep, const
 
         if (gotRef != NULL)
         {
-            u8_t okRef = nnc_vfe_ref(&gCtx, pts, pillars, b.m, &p, gotRef);
+            u8_t okRef = nnc_vfe_ref(&gCtx.ws, pts, pillars, b.m, &p, &gCtx.geo, gotRef);
 
             neon_ref_line(rep, "vfe", name, got, gotRef, total, okRef);
             free(gotRef);
@@ -855,7 +888,7 @@ static int run_attention(const Nnc_CaseMeta_t* m, const char* prefix, FILE* rep,
         memcpy(inCopy, in, inBytes);
     }
 #endif
-    ok = nnc_attention(&gCtx, (f32_t*)(void*)in, mm, &p);
+    ok = nnc_attention(&gCtx.ws, (f32_t*)(void*)in, mm, &p);
     if (ok != TRUE)
     {
         line_out(rep, "attention", name, 0.0, 0u, 1u, 0);
@@ -874,7 +907,7 @@ static int run_attention(const Nnc_CaseMeta_t* m, const char* prefix, FILE* rep,
 #if defined(NNC_USE_NEON)
     if (inCopy != NULL)
     {
-        u8_t okRef = nnc_attention_ref(&gCtx, inCopy, mm, &p);
+        u8_t okRef = nnc_attention_ref(&gCtx.ws, inCopy, mm, &p);
 
         neon_ref_line(rep, "attention", name, (const f32_t*)(const void*)in, inCopy, total, okRef);
         free(inCopy);
@@ -1066,11 +1099,11 @@ static int run_conv_like(const char* op, const Nnc_CaseMeta_t* m, const char* pr
     p.b = p.w + ((size_t)m->k * (size_t)m->k * cin * cout);
     if (strcmp(op, "conv2d") == 0)
     {
-        ok = nnc_conv2d(&gCtx, &ti, &to, &p);
+        ok = nnc_conv2d(&gCtx.ws, &ti, &to, &p);
     }
     else
     {
-        ok = nnc_convtranspose2d(&gCtx, &ti, &to, &p);
+        ok = nnc_convtranspose2d(&gCtx.ws, &ti, &to, &p);
     }
     total = (size_t)cout * ho * wo;
     if (outBytes < (total * 4u))
@@ -1098,11 +1131,11 @@ static int run_conv_like(const char* op, const Nnc_CaseMeta_t* m, const char* pr
             toRef.data = gotRef;
             if (strcmp(op, "conv2d") == 0)
             {
-                okRef = nnc_conv2d_ref(&gCtx, &ti, &toRef, &p);
+                okRef = nnc_conv2d_ref(&gCtx.ws, &ti, &toRef, &p);
             }
             else
             {
-                okRef = nnc_convtranspose2d_ref(&gCtx, &ti, &toRef, &p);
+                okRef = nnc_convtranspose2d_ref(&gCtx.ws, &ti, &toRef, &p);
             }
             neon_ref_line(rep, op, name, got, gotRef, total, okRef);
             free(gotRef);
@@ -1803,6 +1836,30 @@ static int run_sparse_conv(const char* op, const Nnc_CaseMeta_t* m, const char* 
         checks += (size_t)(nOutRef - nOut) * cout;
     }
     line_out(rep, op, name, maxAbs, (u32_t)good, (u32_t)checks, ok);
+#if defined(NNC_USE_NEON)
+    {
+        f32_t* gotRef = (f32_t*)aligned_alloc64(sizeof(f32_t) * (size_t)cap * cout);
+        u16_t* coordsRef = (u16_t*)aligned_alloc64(sizeof(u16_t) * 2u * (size_t)cap);
+
+        if ((gotRef != NULL) && (coordsRef != NULL))
+        {
+            u32_t nOutRef2 = 0u;
+            u8_t okRef = nnc_sparse_conv_ref(&gCtx, (const f32_t*)(const void*)in,
+                                             (const u16_t*)(const void*)cd, nIn, &p, gotRef,
+                                             coordsRef, cap, &nOutRef2);
+            size_t nCmp = (size_t)min_u32(nOut, nOutRef2) * cout;
+            u8_t coordsOk = ((okRef == TRUE) && (nOut == nOutRef2) &&
+                             (memcmp(gotCoords, coordsRef,
+                                     sizeof(u16_t) * 2u * (size_t)nOut) == 0))
+                                ? TRUE
+                                : FALSE;
+
+            neon_ref_sparse_line(rep, op, name, got, gotRef, nCmp, okRef, coordsOk);
+        }
+        free(gotRef);
+        free(coordsRef);
+    }
+#endif
     free(in);
     free(cd);
     free(out);
@@ -1922,6 +1979,24 @@ static int run_sparse_to_dense(const Nnc_CaseMeta_t* m, const char* prefix, FILE
     }
     checks = total;
     line_out(rep, "sparse_to_dense", name, maxAbs, (u32_t)pass, (u32_t)checks, ok);
+#if defined(NNC_USE_NEON)
+    {
+        f32_t* gotRef = (f32_t*)aligned_alloc64(sizeof(f32_t) * (size_t)c * h * w);
+
+        if (gotRef != NULL)
+        {
+            Nnc_Tensor_t tr = t;
+            u8_t okRef;
+
+            tr.data = gotRef;
+            okRef = nnc_sparse_to_dense_ref(&gCtx, (const f32_t*)(const void*)in,
+                                            (const u16_t*)(const void*)cd, n, &tr);
+
+            neon_ref_line(rep, "sparse_to_dense", name, got, gotRef, (size_t)c * h * w, okRef);
+            free(gotRef);
+        }
+    }
+#endif
     free(in);
     free(cd);
     free(out);
@@ -1994,6 +2069,20 @@ static int run_sparse_from_dense(const Nnc_CaseMeta_t* m, const char* prefix, FI
     ok = (cmp_f32(got, (const f32_t*)(const void*)out, total, m->tolAbs, m->tolRel,
                   &maxAbs, &pass) == TRUE) ? 1 : 0;
     line_out(rep, "sparse_from_dense", name, maxAbs, (u32_t)pass, (u32_t)total, ok);
+#if defined(NNC_USE_NEON)
+    {
+        f32_t* gotRef = (f32_t*)aligned_alloc64(sizeof(f32_t) * (total + 1u));
+
+        if (gotRef != NULL)
+        {
+            u8_t okRef = nnc_sparse_from_dense_ref(&gCtx, &ti, (const u16_t*)(const void*)cd, n,
+                                                   gotRef);
+
+            neon_ref_line(rep, "sparse_from_dense", name, got, gotRef, total, okRef);
+            free(gotRef);
+        }
+    }
+#endif
     free(in);
     free(cd);
     free(out);
@@ -2083,7 +2172,7 @@ int main(int argc, char** argv)
     FILE* rep;
     char line[1024];
 
-    nnc_init(&gCtx);
+    nnc_init_std(&gCtx);
     rep = fopen(reportPath, "w");
     if (rep == NULL)
     {

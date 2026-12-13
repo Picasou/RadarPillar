@@ -5,22 +5,23 @@
 // vfe: 12 维特征 → 折叠 Linear → ReLU → max(含 pad 行)
 
 /*____________________ interface ______________________*/
-u8_t nnc_vfe_ref(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
-                 const Nnc_VfeParam_t* p, f32_t* out)
+u8_t nnc_vfe_ref(Nnc_Workspace_t* ws, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
+                 const Nnc_VfeParam_t* p, const Nnc_Geo_t* geo, f32_t* out)
 {
     u32_t C;
     u32_t IN;
     u32_t T;
     u32_t m;
 
-    (void)ctx;
-    if ((pts == NULL) || (pillars == NULL) || (p == NULL) || (out == NULL))
+    (void)ws;
+    if ((pts == NULL) || (pillars == NULL) || (p == NULL) || (geo == NULL) || (out == NULL) ||
+        !nnc_geo_valid(geo))
     {
         return FALSE;
     }
     C = p->cout;
     IN = p->cin;
-    T = NNC_MAX_PTS_PILLAR;
+    T = geo->maxPts;
     if ((C == 0u) || (C > NNC_VFE_OUT) || (IN != NNC_VFE_IN))
     {
         return FALSE;
@@ -62,9 +63,9 @@ u8_t nnc_vfe_ref(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, 
             my /= (f32_t)n;
             mz /= (f32_t)n;
         }
-        cx = (f32_t)pl->x * NNC_VOXEL_X + NNC_CENTER_OFF_X;
-        cy = (f32_t)pl->y * NNC_VOXEL_Y + NNC_CENTER_OFF_Y;
-        cz = NNC_CENTER_OFF_Z;
+        cx = (f32_t)pl->x * geo->voxel[0] + geo->centerOff[0];
+        cy = (f32_t)pl->y * geo->voxel[1] + geo->centerOff[1];
+        cz = geo->centerOff[2];
 
         // pad 行先乘零再进 Linear, 其原值恒 0: n<T 时 max 初值取 0, n==T 时取 -FLT_MAX
         for (c = 0u; c < C; c++)
@@ -112,12 +113,12 @@ u8_t nnc_vfe_ref(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, 
     return TRUE;
 }
 
-u8_t nnc_vfe(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
-             const Nnc_VfeParam_t* p, f32_t* out)
+u8_t nnc_vfe(Nnc_Workspace_t* ws, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
+             const Nnc_VfeParam_t* p, const Nnc_Geo_t* geo, f32_t* out)
 {
 #if defined(NNC_USE_NEON)
-    return nnc_vfe_neon(ctx, pts, pillars, num, p, out);
+    return nnc_vfe_neon(ws, pts, pillars, num, p, geo, out);
 #else
-    return nnc_vfe_ref(ctx, pts, pillars, num, p, out);
+    return nnc_vfe_ref(ws, pts, pillars, num, p, geo, out);
 #endif
 }

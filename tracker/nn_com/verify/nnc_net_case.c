@@ -34,6 +34,12 @@ u8_t net_frame_meta(const Nnc_Meta_t* fm, Nnc_FrameMeta_t* out)
                 return FALSE;
             }
             *sp = '\0';
+            // off/c/h/w 须非负: 负数转 size_t/u32 会回绕, 让下游按 off+size 做的长度校验失效
+            if ((fm->val[i][1] < 0.0) || (fm->val[i][2] < 0.0) || (fm->val[i][3] < 0.0) ||
+                (fm->val[i][4] < 0.0))
+            {
+                return FALSE;
+            }
             snprintf(out->node[n].name, sizeof(out->node[n].name), "%.31s", fm->line[i]);
             out->node[n].off = (size_t)fm->val[i][1];
             out->node[n].c = (u32_t)fm->val[i][2];

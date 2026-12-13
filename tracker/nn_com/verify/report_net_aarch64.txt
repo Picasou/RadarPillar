@@ -156,29 +156,28 @@ robust     sparse_coord_oob                   坐标越界返回 FALSE  PASS
 robust     sparse_zero_rows                   0 行返回 TRUE  PASS
 robust     sparse_bad_stride                  strided 的 s!=2 返回 FALSE  PASS
 robust     sparse_strided_is_subm             strided 的 subm=1 返回 FALSE  PASS
-# 资源审计: sizeof(Nnc_Ctx_t) = 1786048 B (1.70 MiB), 64 B 对齐=0
-audit ops[]                                1024 B         1.0 KiB    0.1%
-audit param (conv+vfe+attn+dec+ell+sparse)       5744 B         5.6 KiB    0.3%
-audit buf[16]                               384 B         0.4 KiB    0.0%
-audit pillar[3096]                       136224 B       133.0 KiB    7.6%
-audit det+cand                            99104 B        96.8 KiB    5.5%
-audit cellToPillar                        64000 B        62.5 KiB    3.6%
-audit attn 工作区                     684032 B       668.0 KiB   38.3%
-audit vfe 工作区                        4352 B         4.2 KiB    0.2%
-audit im2col + convOut                   475136 B       464.0 KiB   26.6%
-audit sparseMapIn/Out                     64000 B        62.5 KiB    3.6%
-audit sparse 坐标双缓冲              24768 B        24.2 KiB    1.4%
-audit sparse 规则表 (pair+off+npl)     222988 B       217.8 KiB   12.5%
-audit suppressed                           4096 B         4.0 KiB    0.2%
-audit      attn_max_m_note                    NNC_ATTN_MAX_M=1024 vs NNC_MAX_PILLARS=3096: 柱数超过 1024 时 attention 拒绝 (已知限制)  PASS
+# 资源审计: sizeof(Nnc_Ctx_t) = 631680 B (0.60 MiB), 64 B 对齐=0
+audit ops[]                                1024 B         1.0 KiB    0.2%
+audit param (conv+vfe+attn+dec+ell+sparse)      12400 B        12.1 KiB    2.0%
+audit buf[16]                              2560 B         2.5 KiB    0.4%
+audit pillar[3096]                       136224 B       133.0 KiB   21.6%
+audit det+cand                            99104 B        96.8 KiB   15.7%
+audit cellToPillar                        64000 B        62.5 KiB   10.1%
+audit 工作区-共享(attention)        352256 B       344.0 KiB   55.8%
+audit 工作区-每核(stage union+tile)     486400 B       475.0 KiB   77.0%
+audit sparseMapIn/Out                     64000 B        62.5 KiB   10.1%
+audit sparse 坐标双缓冲              24768 B        24.2 KiB    3.9%
+audit sparse 规则表 (pair+off+npl)     222988 B       217.8 KiB   35.3%
+audit suppressed                           4096 B         4.0 KiB    0.6%
+audit      attn_max_m_note                    NNC_ATTN_MAX_M=512 vs NNC_MAX_PILLARS=3096: 柱数超过 512 时 attention 拒绝 (已知限制)  PASS
 audit      im2col_fits_largest_conv           最大层 cin*k*k=1728 <= im2col 行容量 1728  PASS
 audit      sparse_rows_ge_pillars             NNC_SPARSE_ROWS_MAX=3096 >= NNC_MAX_PILLARS=3096  PASS
 audit      sparse_pair_cap                    规则表 pair 容量 = 9*3096 = 27864  PASS
 audit      sparse_cell_cap                    格映射 16000 格 = 80x200  PASS
 audit      net_ops_fit                        整网 31 个 op <= NNC_MAX_OPS=64  PASS
 audit      net_conv_params_fit                整网 24 个 conv 类参数 <= NNC_MAX_CONV_PARAM=64  PASS
-audit      net_bufs_fit                       整网用到 buf 0..15 < NNC_NUM_BUF=16  PASS
-audit 整网 buf 外部内存(最坏)   13404288 B     13090.1 KiB  750.5%
+audit      net_bufs_fit                       整网用到 buf 0..15 < NNC_NUM_BUF=64  PASS
+audit 整网 buf 外部内存(最坏)   13404288 B     13090.1 KiB  2122.0%
 audit      net_buf_mem                        整网 16 个 buf 共需 13090.1 KiB (f32)  PASS
 audit      weights_bytes                      整网权重包 = conv/vfe/attn 折叠后 f32, 见 golden/net/weights.bin  PASS
-# 汇总: 用例 114, PASS 117, FAIL 0
+# 汇总: 用例 117, PASS 117, FAIL 0, SKIP 0

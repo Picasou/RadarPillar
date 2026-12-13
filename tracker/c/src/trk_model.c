@@ -1,335 +1,1043 @@
 #include "trk_internal.h"
+#include "trk_postprocess.h"
 #include <stdlib.h>
+#include <limits.h>
 
-// 模型后端 (native): 模型包 → nn_com 上下文 → 单帧整网推理
-// coreNum == 1: nnc_net_run 原路径 (单核顺序, 不建线程); coreNum > 1: Trk_SchedRun 多核调度
-// buf 编号/容量与 nn_com verify/nnc_net_plan.h 的 NET_BUF_* / NET_CAP_* 保持一致
-
-/*____________________ macros _________________________*/
-#define MDL_BUF_PTS     (0u)    // 点云 (N,6), 指向调用方数据, 不分配
-#define MDL_BUF_FEAT    (1u)    // vfe / attention 输出 (32,M)
-#define MDL_BUF_SCATTER (2u)    // scatter 出口 (32,80,200)
-#define MDL_CAP_FEAT    (NNC_MAX_PILLARS * NNC_VFE_OUT)
-#define MDL_CAP_SCATTER (NNC_SPATIAL_C * NNC_SPATIAL_H * NNC_SPATIAL_W)
-#define MDL_CAP_B0      (64u * 40u * 100u)
-#define MDL_CAP_B1      (64u * 20u * 50u)
-#define MDL_CAP_B2      (64u * 10u * 25u)
-#define MDL_CAP_DB      (64u * 40u * 100u)
-#define MDL_CAP_CAT     (192u * 40u * 100u)
-#define MDL_CAP_LOGITS  (5u * 40u * 100u)
-#define MDL_CAP_HSH     (64u * 40u * 100u)
-
-// 各 buf 的元素容量, 下标即 buf id (buf 0 是外部点云, 容量 0)
+// 模型适配: pack → 独立持有的 tensor 内存 → logits; 后处理由专门应用层显式调用
+// 三分支按分支名顺序串行执行, 两种内存模式 (Trk_ModelSetReuse / TRK_MODEL_REUSE):
+//   复用 (默认): 三支共用一个 Nnc_Ctx_t、一块激活区、一份工作区、一份权重 (权重 SHA 相同才共享)
+//   不复用:     每支各持 ctx/激活区/工作区/权重, 与接入三分支时的行为逐字节一致
+// 激活区 (act): v2 包 = 该支 arena (前后 64B canary); legacy/扩展包 = 逐 buf 64B 切分 (buf0 输入区).
+// 单支 API (Trk_ModelOpen/Execute/Run/InputBuf/Context) 只操作实例 0, 保持旧行为不变
+#define MDL_CAP_FEAT (NNC_MAX_PILLARS * NNC_VFE_OUT)
+#define MDL_CAP_SCATTER (NNC_SPATIAL_C * NNC_SPATIAL_H_DEFAULT * NNC_SPATIAL_W_DEFAULT)
 static const u32_t mdlCap[NNC_NUM_BUF] = {
-    0u, MDL_CAP_FEAT, MDL_CAP_SCATTER, MDL_CAP_B0, MDL_CAP_B0, MDL_CAP_B0,
-    MDL_CAP_B1, MDL_CAP_B1, MDL_CAP_B2, MDL_CAP_B2, MDL_CAP_DB, MDL_CAP_DB,
-    MDL_CAP_DB, MDL_CAP_CAT, MDL_CAP_LOGITS, MDL_CAP_HSH,
-};
+    65535u * 6u, MDL_CAP_FEAT, MDL_CAP_SCATTER, 256000u, 256000u, 256000u, 64000u, 64000u,
+    16000u,      16000u,       256000u,         256000u, 256000u, 768000u, 20000u, 256000u};
+static const u32_t mdlAttnWant[12] = {3072u, 96u, 1024u, 32u, 32u, 32u, 1024u, 32u, 1024u, 32u, 32u, 32u};
 
-// attention 的 12 段: 段号 2..13, 顺序同 API.md §5.1
-static const u32_t mdlAttnWant[12] = {
-    3u * NNC_ATTN_D * NNC_ATTN_D, 3u * NNC_ATTN_D, NNC_ATTN_D * NNC_ATTN_D, NNC_ATTN_D,
-    NNC_ATTN_D, NNC_ATTN_D, NNC_ATTN_F * NNC_ATTN_D, NNC_ATTN_F,
-    NNC_ATTN_D * NNC_ATTN_F, NNC_ATTN_D, NNC_ATTN_D, NNC_ATTN_D
-};
+// 单个分支实例: 只持指针与描述; ctx/激活区/工作区物理块在 Open 阶段按复用模式统一分配
+typedef struct
+{
+    Nnc_Ctx_t* ctx;         // 运行上下文 (复用模式下三支指向同一实例)
+    Trk_ModelPack_t pack;
+    void* owned[NNC_NUM_BUF];   // legacy/扩展包: 逐 buf 视图 (指向 act 内切分)
+    u8_t* act;              // 本支激活区视图 (v2 含前后 canary, 指向块起点)
+    u32_t actBytes;         // 本支所需字节 (v2 = arenaBytes; 扩展包 = 逐 buf 切分和)
+    u32_t actCap;           // 底层块容量 (>= actBytes + 2 canary)
+    void* wsMem;            // 阶段 scratch + 本核 tile 的共享/单核工作区
+    u32_t wsBytes;
+    u8_t ownsCtx, ownsAct, ownsWs;   // 复用模式下仅首支置位, 关闭时逐支回收
+    u8_t weightsBorrowed;   // 1: pack.weights 指向首支共享块, 释放时不得 free
+    u8_t loaded, post;
+    u32_t out;              // 图输出 buf
+    u32_t lastM;            // 最近一次该支推理的柱数 (复用 ctx 只存末支, 诊断时回填)
+    char dir[TRK_PATH_MAX]; // 包目录 (日志/诊断)
+} MdlInst_t;
 
-/*____________________ data _________________________*/
-static NNC_ALIGNED Nnc_Ctx_t gMdlCtx;
-static Trk_ModelPack_t gMdlPack;
-static u8_t gMdlLoaded;
-static u32_t gMdlCoreNum = 1u;   // 1: 单核原路径; >1: 调度层
-static u32_t gMdlCoreMask;
+static MdlInst_t gMdl[TRK_MAX_BRANCH];
+static u32_t gMdlCount;                 // 已打开分支数 (0 = 未加载)
+static u32_t gMdlCoreNum = 1u, gMdlCoreMask;
+static u8_t gReuseWant = 1u;            // 调用方意愿 (Trk_ModelSetReuse / 环境变量)
+static u8_t gMdlReuse = 1u;             // 本次 Open 实际生效的复用模式
 
-/*____________________ function _____________________*/
-// 段指针 + 越界校验
+#define MDL_CANARY_BYTE (0xA5u)
+#define MDL_CANARY_LEN  (64u)
+
+static u32_t mdlAlign64(u32_t v)
+{
+    return (v + (MDL_CANARY_LEN - 1u)) & ~(MDL_CANARY_LEN - 1u);
+}
+
+// seg2 的 off 是字节偏移, v1 的 seg.off 是 f32 元素偏移
 static const f32_t* mdlSeg(const Trk_ModelPack_t* pk, u32_t id, u32_t want)
 {
     if ((id >= pk->nSegs) || (pk->segs[id].cnt != want))
     {
         return NULL;
     }
+    if (pk->version == 2u)
+    {
+        return (const f32_t*)(const void*)((const u8_t*)pk->weights + pk->segs[id].off);
+    }
     return &pk->weights[pk->segs[id].off];
 }
 
-// 取标量写进 f32; 缺键返回 FALSE
-static u8_t mdlF(const Trk_ModelPack_t* pk, const char* key, u32_t idx, f32_t* dst)
+// 段存在性与元素数检查 (dtype 已由 pkValidateV2 逐层校验)
+static u8_t mdlSegN(const Trk_ModelPack_t* pk, u32_t id, u64_t want)
 {
-    f64_t v;
-
-    if (Trk_ModelPackGet(pk, key, idx, &v) == FALSE)
-    {
-        return FALSE;
-    }
-    *dst = (f32_t)v;
-    return TRUE;
+    return (id < pk->nSegs) && ((u64_t)pk->segs[id].cnt == want);
 }
 
-// 取标量写进 u32; 非法 (负/超范围) 返回 FALSE
-static u8_t mdlU(const Trk_ModelPack_t* pk, const char* key, u32_t idx, u32_t* dst)
-{
-    f64_t v;
-
-    if ((Trk_ModelPackGet(pk, key, idx, &v) == FALSE) || (v < 0.0) || (v > 4294967295.0))
-    {
-        return FALSE;
-    }
-    *dst = (u32_t)v;
-    return TRUE;
-}
-
-// 绑定各 buf 的数据与容量
-static u8_t mdlBindBufs(void)
+// v2 物理 arena 的 canary 完整性: 每次推理后检查, 越界即 Fault
+static u8_t mdlArenaOk(const MdlInst_t* m)
 {
     u32_t i;
 
-    for (i = 1u; i < NNC_NUM_BUF; i++)
+    if (m->pack.version != 2u)
     {
-        void* p = NULL;
-
-        if (posix_memalign(&p, 64u, sizeof(f32_t) * (size_t)mdlCap[i]) != 0)
+        return TRUE;
+    }
+    if (m->act == NULL)
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < MDL_CANARY_LEN; i++)
+    {
+        if ((m->act[i] != MDL_CANARY_BYTE) ||
+            (m->act[MDL_CANARY_LEN + m->actBytes + i] != MDL_CANARY_BYTE))
         {
             return FALSE;
         }
-        gMdlCtx.buf[i].data = (f32_t*)p;
-        gMdlCtx.buf[i].cap = mdlCap[i];
-        gMdlCtx.buf[i].c = 0u;
-        gMdlCtx.buf[i].h = 0u;
-        gMdlCtx.buf[i].w = 0u;
     }
-    // VFE 输出 (32,M): 调用方填容量形状, net_run 运行时收紧为实际柱数
-    gMdlCtx.buf[MDL_BUF_FEAT].c = NNC_VFE_OUT;
-    gMdlCtx.buf[MDL_BUF_FEAT].h = NNC_MAX_PILLARS;
-    gMdlCtx.buf[MDL_BUF_FEAT].w = 1u;
-    // scatter 输出网格形状固定 (net_run 不推导)
-    gMdlCtx.buf[MDL_BUF_SCATTER].c = NNC_SPATIAL_C;
-    gMdlCtx.buf[MDL_BUF_SCATTER].h = NNC_SPATIAL_H;
-    gMdlCtx.buf[MDL_BUF_SCATTER].w = NNC_SPATIAL_W;
     return TRUE;
 }
 
-/*____________________ interface ______________________*/
-u8_t Trk_ModelOpen(const char* dir, const Trk_Cfg_t* cfg)
+// 复用共享块时每支尾 canary 位置不同 (随该支 arenaBytes): 每次推理前重新布防
+static void mdlArmCanary(MdlInst_t* m)
 {
-    const Trk_ModelPack_t* pk = &gMdlPack;
-    u32_t i;
+    if ((m->pack.version == 2u) && (m->act != NULL) &&
+        ((u64_t)MDL_CANARY_LEN + m->actBytes + MDL_CANARY_LEN <= m->actCap))
+    {
+        memset(m->act, MDL_CANARY_BYTE, MDL_CANARY_LEN);
+        memset(m->act + MDL_CANARY_LEN + m->actBytes, MDL_CANARY_BYTE, MDL_CANARY_LEN);
+    }
+}
 
-    if (cfg == NULL)
-    {
-        return FALSE;
-    }
-    Trk_ModelClose();
-    if (Trk_ModelPackLoad(dir, &gMdlPack) == FALSE)
-    {
-        Trk_Log(TRK_LOG_ERR, "model: 模型包加载失败 (%s)", (dir != NULL) ? dir : "(null)");
-        return FALSE;
-    }
-    nnc_init(&gMdlCtx);
-    if ((pk->nOps > NNC_MAX_OPS) || (pk->nLayers > NNC_MAX_CONV_PARAM))
-    {
-        Trk_ModelClose();
-        return FALSE;
-    }
-    // ---- 算子表 ----
-    for (i = 0u; i < pk->nOps; i++)
-    {
-        gMdlCtx.ops[i].op = (Nnc_OpId_t)pk->ops[i].op;
-        gMdlCtx.ops[i].in[0] = (pk->ops[i].in[0] == TRK_PACK_BUF_NONE) ? NNC_BUF_NONE : (u16_t)pk->ops[i].in[0];
-        gMdlCtx.ops[i].in[1] = (pk->ops[i].in[1] == TRK_PACK_BUF_NONE) ? NNC_BUF_NONE : (u16_t)pk->ops[i].in[1];
-        gMdlCtx.ops[i].in[2] = (pk->ops[i].in[2] == TRK_PACK_BUF_NONE) ? NNC_BUF_NONE : (u16_t)pk->ops[i].in[2];
-        gMdlCtx.ops[i].out = (pk->ops[i].out == TRK_PACK_BUF_NONE) ? NNC_BUF_NONE : (u16_t)pk->ops[i].out;
-        gMdlCtx.ops[i].param = (u16_t)pk->ops[i].param;
-    }
-    gMdlCtx.opNum = pk->nOps;
-    // ---- conv 类参数块: op 行的 param 槽号即 conv[] 下标, 层按同一序号对齐 ----
+static u8_t mdlBindParams(MdlInst_t* m)
+{
+    const Trk_ModelPack_t* pk = &m->pack;
+    Nnc_Ctx_t* ctx = m->ctx;
+    u32_t i, j;
+
     for (i = 0u; i < pk->nLayers; i++)
     {
-        const Trk_LayerDesc_t* ly = &pk->layers[i];
-        Nnc_ConvParam_t* p = &gMdlCtx.param.conv[i];
-        const u8_t deconv = (u8_t)((ly->op == (u8_t)NNC_OP_CONVTRANSPOSE2D) ? 1u : 0u);
-        const u64_t kk = (u64_t)ly->k * (u64_t)ly->k;
-        const u64_t wantW = (deconv != 0u) ? ((u64_t)ly->cin * ly->cout * kk)
-                                           : ((u64_t)ly->cout * ly->cin * kk);
-
-        if ((ly->op != (u8_t)NNC_OP_CONV2D) && (deconv == 0u))
+        const Trk_LayerDesc_t* l = &pk->layers[i];
+        Nnc_ConvParam_t* p = &ctx->param.conv[i];
+        p->cin = l->cin;
+        p->cout = l->cout;
+        p->k = l->k;
+        p->s = l->s;
+        p->prepad = l->prepad;
+        p->pad = l->pad;
+        p->relu = l->relu;
+        p->w = mdlSeg(pk, l->wSeg, l->cin * l->cout * l->k * l->k);
+        p->b = mdlSeg(pk, l->bSeg, l->cout);
+        if (!p->w || !p->b)
         {
-            Trk_Log(TRK_LOG_ERR, "model: 层 %s 的 op=%u 非 conv 类", ly->name, ly->op);
-            Trk_ModelClose();
-            return FALSE;
-        }
-        p->cin = ly->cin;
-        p->cout = ly->cout;
-        p->k = ly->k;
-        p->s = ly->s;
-        p->prepad = ly->prepad;
-        p->pad = ly->pad;
-        p->relu = ly->relu;
-        p->w = mdlSeg(pk, ly->wSeg, (u32_t)wantW);
-        p->b = mdlSeg(pk, ly->bSeg, ly->cout);
-        if ((p->w == NULL) || (p->b == NULL))
-        {
-            Trk_Log(TRK_LOG_ERR, "model: 层 %s 权重段不符", ly->name);
-            Trk_ModelClose();
             return FALSE;
         }
     }
-    // ---- vfe: 段 0 = w (32,12), 段 1 = b (32) ----
-    gMdlCtx.param.vfe[0].cin = NNC_VFE_IN;
-    gMdlCtx.param.vfe[0].cout = NNC_VFE_OUT;
-    gMdlCtx.param.vfe[0].w = mdlSeg(pk, 0u, NNC_VFE_OUT * NNC_VFE_IN);
-    gMdlCtx.param.vfe[0].b = mdlSeg(pk, 1u, NNC_VFE_OUT);
-    if ((gMdlCtx.param.vfe[0].w == NULL) || (gMdlCtx.param.vfe[0].b == NULL))
+    for (i = 0u; i < pk->nSparse; i++)
     {
-        Trk_Log(TRK_LOG_ERR, "model: vfe 权重段不符");
+        const Trk_SparseDesc_t* s = &pk->sparse[i];
+        Nnc_SparseParam_t* p = &ctx->param.sparse[i];
+        p->cin = s->cin;
+        p->cout = s->cout;
+        p->h = s->gridH;
+        p->w = s->gridW;
+        p->k = s->k;
+        p->s = s->s;
+        p->pad = s->pad;
+        p->relu = (u8_t)s->relu;
+        p->subm = (u8_t)s->subm;
+        if (s->op <= TRK_OP_SPARSE_STRIDED)
+        {
+            p->wgt = mdlSeg(pk, s->wSeg, s->cin * s->cout * 9u);
+            p->bias = mdlSeg(pk, s->bSeg, s->cout);
+            if (!p->wgt || !p->bias)
+            {
+                return FALSE;
+            }
+        }
+    }
+    for (i = 0u; i < TRK_PACK_MAX_FRONT; i++)
+    {
+        const Trk_FrontDesc_t* v = &pk->vfe[i];
+        const Trk_FrontDesc_t* a = &pk->attn[i];
+        if (v->present || (!pk->extended && i == 0u))
+        {
+            Nnc_VfeParam_t* p = &ctx->param.vfe[i];
+            p->cin = v->present ? v->cin : NNC_VFE_IN;
+            p->cout = v->present ? v->cout : NNC_VFE_OUT;
+            p->w = mdlSeg(pk, v->present ? v->seg[0] : 0u, p->cin * p->cout);
+            p->b = mdlSeg(pk, v->present ? v->seg[1] : 1u, p->cout);
+            if (!p->w || !p->b)
+            {
+                return FALSE;
+            }
+        }
+        if (a->present || (!pk->extended && i == 0u))
+        {
+            Nnc_AttnParam_t* p = &ctx->param.attn[i];
+            const f32_t* s[12];
+            p->d = NNC_ATTN_D;
+            p->f = NNC_ATTN_F;
+            if (a->present)
+            {
+                memcpy(&p->lnEps, &a->epsBits, sizeof(p->lnEps));
+            }
+            else
+            {
+                f64_t d;
+                if (!Trk_ModelPackGet(pk, "attn_ln_eps", 0u, &d) || ((f32_t)d != NNC_ATTN_LN_EPS))
+                {
+                    return FALSE;
+                }
+                p->lnEps = (f32_t)d;
+            }
+            for (j = 0u; j < 12u; j++)
+            {
+                s[j] = mdlSeg(pk, a->present ? a->seg[j] : 2u + j, mdlAttnWant[j]);
+                if (!s[j])
+                {
+                    return FALSE;
+                }
+            }
+            p->wqkv = s[0];
+            p->bqkv = s[1];
+            p->wout = s[2];
+            p->bout = s[3];
+            p->ln1W = s[4];
+            p->ln1B = s[5];
+            p->wff1 = s[6];
+            p->bff1 = s[7];
+            p->wff2 = s[8];
+            p->bff2 = s[9];
+            p->ln2W = s[10];
+            p->ln2B = s[11];
+        }
+    }
+    return TRUE;
+}
+
+// v2 量化绑定: 逐层 s8 权重 / s32 bias / 定点 requant 参数, 三个头各自 Q 参数
+static u8_t mdlBindQuant(MdlInst_t* m)
+{
+    const Trk_ModelPack_t* pk = &m->pack;
+    Nnc_Ctx_t* ctx = m->ctx;
+    u32_t i, j;
+
+    if (pk->version != 2u)
+    {
+        return TRUE;
+    }
+    for (i = 0u; i < pk->nLayers; i++)
+    {
+        const Trk_LayerDesc_t* l = &pk->layers[i];
+        const Trk_QuantLayer_t* q = &pk->quant[i];
+        const Trk_TensorDesc_t* ti = &pk->tensors[l->bufIn];
+        const Trk_TensorDesc_t* to = &pk->tensors[l->bufOut];
+        Nnc_QConvParam_t* p = &ctx->param.qconv[i];
+
+        // 段偏移均由 64B 对齐的 blob 基数加出, s32/u32 视图满足 4B 对齐
+        if (!q->present || !ti->present || !to->present ||
+            !mdlSegN(pk, l->wSeg, (u64_t)l->cin * l->cout * l->k * l->k) ||
+            !mdlSegN(pk, l->bSeg, l->cout) ||
+            !mdlSegN(pk, q->multiplier, l->cout) ||
+            !mdlSegN(pk, q->shift, l->cout) ||
+            !mdlSegN(pk, q->scales, l->cout))
+        {
+            return FALSE;
+        }
+        memset(p, 0, sizeof(*p));
+        p->cin = l->cin;
+        p->cout = l->cout;
+        p->h = ti->h;
+        p->w = ti->w;
+        p->k = l->k;
+        p->stride = l->s;
+        p->pad = l->pad;
+        p->transposed = (u32_t)(l->op == TRK_OP_CONVTRANSPOSE2D);
+        p->signedInput = 0u;
+        p->zeroPoint = (s32_t)ti->zeroPoint;
+        p->outZeroPoint = (s32_t)to->zeroPoint;
+        p->relu = l->relu;
+        p->weight = (const int8_t*)(const void*)((const u8_t*)pk->weights + pk->segs[l->wSeg].off);
+        p->bias = (const int32_t*)(const void*)((const u8_t*)pk->weights + pk->segs[l->bSeg].off);
+        p->multiplier =
+            (const int32_t*)(const void*)((const u8_t*)pk->weights + pk->segs[q->multiplier].off);
+        p->shift = (const uint32_t*)(const void*)((const u8_t*)pk->weights + pk->segs[q->shift].off);
+    }
+    for (i = 0u; i < pk->nOps; i++)
+    {
+        const Trk_QuantConcat_t* qc = &pk->qconcat[i];
+        Nnc_QConcatParam_t* p = &ctx->param.qconcat[i];
+
+        if (!qc->present)
+        {
+            continue;
+        }
+        for (j = 0u; j < qc->n; j++)
+        {
+            p->mult[j] = qc->mult[j];
+            p->shift[j] = qc->shift[j];
+        }
+    }
+    return TRUE;
+}
+
+static void mdlReset(MdlInst_t* m)
+{
+    const Trk_ModelPack_t* pk = &m->pack;
+    Nnc_Ctx_t* ctx = m->ctx;
+    u32_t i, j;
+
+    ctx->state = Nnc_State_Ready;
+    ctx->detNum = 0u;
+    ctx->pillarNum = 0u;
+    ctx->sparseSel = 0u;
+    ctx->sparseHasCoord = 0u;
+    ctx->sparseNum = 0u;
+    if (pk->version == 2u)
+    {
+        // 单一 arena: 逻辑 tensor 只按 pack 偏移绑定视图, 复位 dtype/scale/zp
+        for (i = 0u; i < NNC_NUM_BUF; i++)
+        {
+            Nnc_Tensor_t* b = &ctx->buf[i];
+            const Trk_TensorDesc_t* t = &pk->tensors[i];
+
+            if (!t->present)
+            {
+                memset(b, 0, sizeof(*b));
+                b->scale = 1.f;
+                continue;
+            }
+            // 尺寸探测阶段 act 可能尚未分配: 只置空视图, 不在此刻解引用
+            b->data = (m->act == NULL)
+                          ? NULL
+                          : (f32_t*)(void*)(m->act + MDL_CANARY_LEN + (size_t)t->offset);
+            b->cap = t->cap;
+            b->c = t->c;
+            b->h = t->h;
+            b->w = t->w;
+            b->dtype = t->dtype;
+            memcpy(&b->scale, &t->scaleBits, sizeof(b->scale));
+            b->zeroPoint = t->zeroPoint;
+        }
+        return;
+    }
+    for (i = 0u; i < NNC_NUM_BUF; i++)
+    {
+        Nnc_Tensor_t* b = &ctx->buf[i];
+        b->data = m->owned[i];
+        b->cap = pk->extended ? pk->tensors[i].cap : mdlCap[i];
+        b->c = pk->extended ? pk->tensors[i].c : 0u;
+        b->h = pk->extended ? pk->tensors[i].h : 0u;
+        b->w = pk->extended ? pk->tensors[i].w : 0u;
+        // 复用模式下 ctx 可能刚跑过其它支或 v2 支, dtype/scale/zp 必须显式复位
+        b->dtype = NNC_DTYPE_F32;
+        b->scale = 1.f;
+        b->zeroPoint = 0u;
+        // 尺寸探测阶段 owned[] 尚未切分 (NULL): 不写常量, 绑定完成后再写
+        if (pk->cinits[i].present && (m->owned[i] != NULL))
+        {
+            const Trk_CinitDesc_t* c = &pk->cinits[i];
+            const f32_t* src = mdlSeg(pk, c->seg, c->cnt);
+            u16_t* dst = (u16_t*)b->data;
+            for (j = 0u; j < c->cnt; j++)
+            {
+                dst[j] = (u16_t)src[j];
+            }
+            b->c = 1u;
+            b->h = c->cnt / 2u;
+            b->w = 2u;
+        }
+    }
+    if (!pk->extended)
+    {
+        ctx->buf[1].c = NNC_VFE_OUT;
+        ctx->buf[1].h = NNC_MAX_PILLARS;
+        ctx->buf[1].w = 1u;
+        ctx->buf[2].c = NNC_SPATIAL_C;
+        ctx->buf[2].h = NNC_SPATIAL_H_DEFAULT;
+        ctx->buf[2].w = NNC_SPATIAL_W_DEFAULT;
+    }
+}
+
+// 绑定本支几何/参数/算子表/后处理/buf 视图; 每次推理前调用 (复用模式下 ctx 在支间轮换)
+static u8_t mdlBindCtx(MdlInst_t* m)
+{
+    Trk_ModelPack_t* pk = &m->pack;
+    Nnc_Ctx_t* ctx = m->ctx;
+    u32_t i;
+    u8_t pillar = 0u;
+
+    // 运行时柱几何: 取自 pack 的 geometry/pillar 行 (旧包落回 200x80 默认)
+    nnc_geo_default(&ctx->geo);
+    if (pk->geo.present &&
+        !nnc_geo_set(&ctx->geo, pk->geo.gridW, pk->geo.gridH, pk->geo.maxPts,
+                     pk->geo.voxel, pk->geo.pcr))
+    {
+        return FALSE;
+    }
+    if (!mdlBindParams(m) || !mdlBindQuant(m))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < pk->nOps; i++)
+    {
+        const Trk_OpEntry_t* e = &pk->ops[i];
+        Nnc_OpEntry_t* o = &ctx->ops[i];
+        u32_t j;
+        o->op = (Nnc_OpId_t)e->op;
+        o->param = e->param;
+        for (j = 0u; j < 3u; j++)
+        {
+            // 254 (PILLAR 坐标哨兵) 原样透传给 net_run; 255 才是"无此 buf"
+            o->in[j] = (e->in[j] == 255u) ? NNC_BUF_NONE : e->in[j];
+        }
+        o->out = (e->out == 255u) ? NNC_BUF_NONE : e->out;
+        if (e->op == TRK_OP_PILLARIZE)
+        {
+            pillar = 1u;
+        }
+    }
+    ctx->opNum = pk->nOps;
+    m->post = pillar;
+    if (pillar && !Trk_PostprocessBind(pk, &ctx->param.ell[0]))
+    {
+        return FALSE;
+    }
+    if (pk->version == 2u)
+    {
+        // 量化 tile 计划随 pack 变化: 复用 ctx 时必须逐支重设, 否则工作区尺寸/切块错配
+        f64_t v;
+        u32_t pos, ch, red;
+
+        if (!Trk_ModelPackGet(pk, "qws_positions", 0u, &v))
+        {
+            return FALSE;
+        }
+        pos = (u32_t)v;
+        if (!Trk_ModelPackGet(pk, "qws_channels", 0u, &v))
+        {
+            return FALSE;
+        }
+        ch = (u32_t)v;
+        if (!Trk_ModelPackGet(pk, "qws_reduction", 0u, &v))
+        {
+            return FALSE;
+        }
+        red = (u32_t)v;
+        ctx->ws.capacity = nnc_qworkspace_bytes(pos, ch, red);
+        if (!ctx->ws.capacity)
+        {
+            return FALSE;
+        }
+        ctx->ws.positions = pos;
+        ctx->ws.channels = ch;
+        ctx->ws.reduction = red;
+    }
+    mdlReset(m);
+    return TRUE;
+}
+
+// 工作区绑定: 共享 attention 区 + 本核 union + 量化 tile; 复用模式下各支同址重绑
+static u8_t mdlBindWs(MdlInst_t* m)
+{
+    Nnc_Ctx_t* ctx = m->ctx;
+    size_t shared = nnc_workspace_shared_bytes(ctx);
+    size_t core = nnc_workspace_core_bytes(ctx);
+    size_t pool = shared;
+    u8_t* sharedMem = NULL;
+
+    if (!core || (m->wsMem == NULL))
+    {
+        return FALSE;
+    }
+    if (m->pack.version == 2u && m->pack.nScratch)
+    {
+        // 包内 scratch: 尺寸必须与本构建的共享 attention 区一致, 区间落在 arena 内
+        const Trk_ScratchDesc_t* s = &m->pack.scratch[0];
+
+        if (!s->present || (s->bytes != shared) || (m->act == NULL) ||
+            ((u64_t)s->offset + s->bytes > m->actBytes) || (m->wsBytes < core))
+        {
+            return FALSE;
+        }
+        sharedMem = m->act + MDL_CANARY_LEN + (size_t)s->offset;
+        pool = 0u;
+    }
+    else if ((u64_t)m->wsBytes < (u64_t)shared + core)
+    {
+        return FALSE;
+    }
+    memset(m->wsMem, 0, (pool == 0u) ? core : (shared + core));
+    return nnc_workspace_bind_shared(ctx, sharedMem ? (void*)sharedMem : m->wsMem) &&
+           nnc_workspace_bind_core(ctx, &ctx->ws, (u8_t*)m->wsMem + pool);
+}
+
+// 本支激活区字节: v2 = arenaBytes; 扩展包 = 逐 buf 64B 对齐切分和
+static u8_t mdlActNeed(const MdlInst_t* m, u32_t* actBytes)
+{
+    const Trk_ModelPack_t* pk = &m->pack;
+    u32_t i;
+    u32_t total = 0u;
+
+    if (pk->version == 2u)
+    {
+        *actBytes = pk->arenaBytes;
+        return (pk->arenaBytes != 0u) ? TRUE : FALSE;
+    }
+    for (i = 0u; i < NNC_NUM_BUF; i++)
+    {
+        u32_t cap = pk->extended ? pk->tensors[i].cap : mdlCap[i];
+        u32_t elem = (pk->extended && pk->tensors[i].u16) ? 2u : 4u;
+        if (cap)
+        {
+            total += mdlAlign64(cap * elem);
+        }
+    }
+    *actBytes = total;
+    return (total != 0u) ? TRUE : FALSE;
+}
+
+// 在激活块内按本支 buf 容量切分 owned[] 视图; buf0 是只读输入区, 各支同址安全
+static void mdlCarve(MdlInst_t* m)
+{
+    const Trk_ModelPack_t* pk = &m->pack;
+    u32_t i;
+    u32_t off = 0u;
+
+    for (i = 0u; i < NNC_NUM_BUF; i++)
+    {
+        u32_t cap = pk->extended ? pk->tensors[i].cap : mdlCap[i];
+        u32_t elem = (pk->extended && pk->tensors[i].u16) ? 2u : 4u;
+
+        m->owned[i] = NULL;
+        if (cap)
+        {
+            m->owned[i] = (void*)(m->act + off);
+            off += mdlAlign64(cap * elem);
+        }
+    }
+}
+
+static void mdlInstClose(MdlInst_t* m)
+{
+    if (m->weightsBorrowed)
+    {
+        m->pack.weights = NULL;   // 共享权重由首支释放, 本支只清指针
+    }
+    Trk_ModelPackRelease(&m->pack);
+    if (m->ownsAct)
+    {
+        free(m->act);
+    }
+    if (m->ownsWs)
+    {
+        free(m->wsMem);
+    }
+    if (m->ownsCtx)
+    {
+        free(m->ctx);
+    }
+    memset(m, 0, sizeof(*m));
+}
+
+// 加载单支包 (复用模式下权重 SHA 与首支相同即共享); 失败时已释放本实例
+static u8_t mdlBranchLoad(MdlInst_t* m, const char* dir)
+{
+    const Trk_ModelPack_t* first = (gMdlCount > 0u) ? &gMdl[0].pack : NULL;
+
+    mdlInstClose(m);
+    if ((dir == NULL) || (strlen(dir) >= sizeof(m->dir)) || !Trk_ModelPackLoad(dir, &m->pack))
+    {
+        return FALSE;
+    }
+    snprintf(m->dir, sizeof(m->dir), "%s", dir);
+    if (gMdlReuse && (first != NULL) && (m->pack.weightsSha[0] != '\0') &&
+        (strcmp(first->weightsSha, m->pack.weightsSha) == 0))
+    {
+        // 三支同权 (SHARE_WEIGHTS): 释放本支刚读入的副本, 指向首支权重
+        free(m->pack.weights);
+        m->pack.weights = first->weights;
+        m->weightsBorrowed = 1u;
+    }
+    return TRUE;
+}
+
+u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_t* cfg)
+{
+    Trk_ModelPack_t* first;
+    u32_t i, maxAct = 0u, maxWs = 0u;
+
+    Trk_ModelClose();
+    if ((cfg == NULL) || (dirs == NULL) || (count == 0u) || (count > TRK_MAX_BRANCH))
+    {
+        return FALSE;
+    }
+    // 复用只对多支有意义; 单支两项分配本就只有一份
+    gMdlReuse = (u8_t)((gReuseWant != 0u) && (count > 1u));
+    {
+        // 环境变量是测试/对照入口: TRK_MODEL_REUSE=0 关闭 (与 SetReuse 等效)
+        const char* env = getenv("TRK_MODEL_REUSE");
+
+        if ((env != NULL) && (env[0] == '0'))
+        {
+            gMdlReuse = 0u;
+        }
+    }
+    // 平台线程池全分支共用, 只初始化一次
+    gMdlCoreNum = cfg->coreNum;
+    gMdlCoreMask = cfg->coreMask;
+    if ((gMdlCoreNum > 1u) && !Trk_PlatInit(gMdlCoreNum, gMdlCoreMask))
+    {
         Trk_ModelClose();
         return FALSE;
     }
-    // ---- attention: 12 段, 段 2..13 ----
+    for (i = 0u; i < count; i++)
     {
-        const f32_t* ap[12];
-        u32_t j;
-
-        for (j = 0u; j < 12u; j++)
+        if (!mdlBranchLoad(&gMdl[i], dirs[i]))
         {
-            ap[j] = mdlSeg(pk, 2u + j, mdlAttnWant[j]);
-            if (ap[j] == NULL)
+            Trk_ModelClose();
+            return FALSE;
+        }
+        gMdlCount = i + 1u;
+    }
+    first = &gMdl[0].pack;
+    // 1) ctx: 复用一份, 否则逐支分配 (64B 对齐; sizeof(Nnc_Ctx_t) 本身为 64 的倍数)
+    for (i = 0u; i < count; i++)
+    {
+        if (gMdlReuse && i > 0u)
+        {
+            gMdl[i].ctx = gMdl[0].ctx;
+            continue;
+        }
+        if (posix_memalign((void**)&gMdl[i].ctx, 64u, sizeof(Nnc_Ctx_t)))
+        {
+            Trk_ModelClose();
+            return FALSE;
+        }
+        gMdl[i].ownsCtx = 1u;
+        nnc_init(gMdl[i].ctx);
+    }
+    // 2) 激活区尺寸 (只依赖 pack) 与工作区尺寸 (依赖 ctx 绑定的算子表)
+    for (i = 0u; i < count; i++)
+    {
+        u32_t need = 0u;
+        size_t ws;
+
+        if (!mdlActNeed(&gMdl[i], &need))
+        {
+            Trk_ModelClose();
+            return FALSE;
+        }
+        gMdl[i].actBytes = need;
+        // 绑定一次以计算该支工作区 (mdlReset 在 act 未分配时只写 NULL 视图, 不执行算子)
+        if (!mdlBindCtx(&gMdl[i]))
+        {
+            Trk_ModelClose();
+            return FALSE;
+        }
+        ws = nnc_workspace_shared_bytes(gMdl[i].ctx) + nnc_workspace_core_bytes(gMdl[i].ctx);
+        if (gMdl[i].pack.version == 2u && gMdl[i].pack.nScratch)
+        {
+            ws = nnc_workspace_core_bytes(gMdl[i].ctx);   // scratch 在 arena 内
+        }
+        if (ws > maxWs)
+        {
+            maxWs = (u32_t)ws;
+        }
+        if (need > maxAct)
+        {
+            maxAct = need;
+        }
+    }
+    // 3) 激活块: 复用一份 (容量 = 最大支 + 前后 canary), 否则逐支; 扩展包切分 buf 视图
+    for (i = 0u; i < count; i++)
+    {
+        u32_t cap;
+
+        if (gMdlReuse && i > 0u)
+        {
+            gMdl[i].act = gMdl[0].act;
+            gMdl[i].actCap = gMdl[0].actCap;
+        }
+        else
+        {
+            cap = (gMdlReuse ? maxAct : gMdl[i].actBytes) + 2u * MDL_CANARY_LEN;
+            if (posix_memalign((void**)&gMdl[i].act, 64u, cap))
             {
-                Trk_Log(TRK_LOG_ERR, "model: attention 段 %u 不符", j);
+                Trk_ModelClose();
+                return FALSE;
+            }
+            gMdl[i].actCap = cap;
+            gMdl[i].ownsAct = 1u;
+            memset(gMdl[i].act, MDL_CANARY_BYTE, cap);
+        }
+        if (gMdl[i].pack.version != 2u)
+        {
+            mdlCarve(&gMdl[i]);
+        }
+    }
+    // 4) 工作区并分配/绑定: 复用一份, 否则逐支
+    for (i = 0u; i < count; i++)
+    {
+        if (gMdlReuse && i > 0u)
+        {
+            gMdl[i].wsMem = gMdl[0].wsMem;
+            gMdl[i].wsBytes = gMdl[0].wsBytes;
+        }
+        else
+        {
+            u32_t need = (gMdlReuse ? maxWs : 0u);
+            if (!gMdlReuse)
+            {
+                size_t ws = nnc_workspace_shared_bytes(gMdl[i].ctx) +
+                            nnc_workspace_core_bytes(gMdl[i].ctx);
+                need = (gMdl[i].pack.version == 2u && gMdl[i].pack.nScratch)
+                           ? (u32_t)nnc_workspace_core_bytes(gMdl[i].ctx)
+                           : (u32_t)ws;
+            }
+            if ((need == 0u) || posix_memalign(&gMdl[i].wsMem, 64u, need))
+            {
+                Trk_ModelClose();
+                return FALSE;
+            }
+            memset(gMdl[i].wsMem, 0, need);
+            gMdl[i].wsBytes = need;
+            gMdl[i].ownsWs = 1u;
+        }
+        if (!mdlBindCtx(&gMdl[i]) || !mdlBindWs(&gMdl[i]))
+        {
+            Trk_ModelClose();
+            return FALSE;
+        }
+    }
+    // 5) 逐支复绑并做图契约检查 (输出唯一 / 输入为点云 1×H×6)
+    for (i = 0u; i < count; i++)
+    {
+        u32_t k;
+
+        if (!mdlBindCtx(&gMdl[i]))
+        {
+            Trk_ModelClose();
+            return FALSE;
+        }
+        if (gMdl[i].pack.extended)
+        {
+            if (gMdl[i].pack.nOutputs != 1u)
+            {
+                Trk_ModelClose();
+                return FALSE;
+            }
+            for (k = 0u; k < NNC_NUM_BUF; k++)
+            {
+                if (gMdl[i].pack.output[k])
+                {
+                    gMdl[i].out = k;
+                }
+            }
+        }
+        else
+        {
+            gMdl[i].out = gMdl[i].pack.ops[gMdl[i].pack.nOps - 1u].in[0];
+        }
+        // 仅扩展包声明输入行; legacy v1 包输入固定为 buf0 点云, 不走 rows 校验
+        if (gMdl[i].pack.extended && gMdl[i].post)
+        {
+            u32_t ni = 0u;
+            for (k = 0u; k < NNC_NUM_BUF; k++)
+            {
+                if (gMdl[i].pack.input[k])
+                {
+                    const Trk_TensorDesc_t* t = &gMdl[i].pack.tensors[k];
+                    if ((gMdl[i].pack.input[k] != 1u) || (t->c != 1u) || (t->w != 6u) ||
+                        (t->h > 65535u))
+                    {
+                        Trk_ModelClose();
+                        return FALSE;
+                    }
+                    ni++;
+                }
+            }
+            if (ni != 1u)
+            {
                 Trk_ModelClose();
                 return FALSE;
             }
         }
-        gMdlCtx.param.attn[0].d = NNC_ATTN_D;
-        gMdlCtx.param.attn[0].f = NNC_ATTN_F;
-        gMdlCtx.param.attn[0].lnEps = (mdlF(pk, "attn_ln_eps", 0u, &gMdlCtx.param.attn[0].lnEps) == TRUE) ?
-                                      gMdlCtx.param.attn[0].lnEps : NNC_ATTN_LN_EPS;
-        gMdlCtx.param.attn[0].wqkv = ap[0];
-        gMdlCtx.param.attn[0].bqkv = ap[1];
-        gMdlCtx.param.attn[0].wout = ap[2];
-        gMdlCtx.param.attn[0].bout = ap[3];
-        gMdlCtx.param.attn[0].ln1W = ap[4];
-        gMdlCtx.param.attn[0].ln1B = ap[5];
-        gMdlCtx.param.attn[0].wff1 = ap[6];
-        gMdlCtx.param.attn[0].bff1 = ap[7];
-        gMdlCtx.param.attn[0].wff2 = ap[8];
-        gMdlCtx.param.attn[0].bff2 = ap[9];
-        gMdlCtx.param.attn[0].ln2W = ap[10];
-        gMdlCtx.param.attn[0].ln2B = ap[11];
+        gMdl[i].loaded = 1u;
     }
-    // ---- ellipse 解码参数 ----
+    // 末次绑定回首支: 打开后 Trk_ModelContext/InputBuf 语义与此前一致 (实例 0)
+    (void)mdlBindCtx(&gMdl[0]);
+    if ((gMdlCoreNum > 1u) && (first->nSparse > 0u))
     {
-        Nnc_EllipseParam_t* e = &gMdlCtx.param.ell[0];
-        Nnc_DecodeParam_t* b = &e->base;
-        u32_t hm = 0u;
-
-        if ((mdlU(pk, "dec_hm", 0u, &hm) == FALSE) || (hm != NNC_DEC_HM) ||
-            (mdlU(pk, "dec_h", 0u, &b->h) == FALSE) || (mdlU(pk, "dec_w", 0u, &b->w) == FALSE) ||
-            (mdlU(pk, "dec_post_max", 0u, &b->postMax) == FALSE) ||
-            (b->postMax > NNC_MAX_DETS) || ((b->h * b->w) > NNC_MAX_CANDS) ||
-            (mdlF(pk, "dec_score_thres", 0u, &b->scoreThres) == FALSE) ||
-            (mdlF(pk, "dec_x_step", 0u, &b->xStep) == FALSE) ||
-            (mdlF(pk, "dec_y_step", 0u, &b->yStep) == FALSE) ||
-            (mdlF(pk, "dec_x_min", 0u, &b->xMin) == FALSE) ||
-            (mdlF(pk, "dec_y_min", 0u, &b->yMin) == FALSE) ||
-            (mdlF(pk, "dec_limit_min", 0u, &b->limMinX) == FALSE) ||
-            (mdlF(pk, "dec_limit_min", 1u, &b->limMinY) == FALSE) ||
-            (mdlF(pk, "dec_limit_max", 0u, &b->limMaxX) == FALSE) ||
-            (mdlF(pk, "dec_limit_max", 1u, &b->limMaxY) == FALSE) ||
-            (mdlF(pk, "ell_thresh", 0u, &e->ellThres) == FALSE) ||
-            (mdlF(pk, "ell_len", 0u, &e->ellLen) == FALSE) ||
-            (mdlF(pk, "ell_wid", 0u, &e->ellWid) == FALSE) ||
-            (mdlF(pk, "ell_min_speed", 0u, &e->minSpeed) == FALSE) ||
-            (mdlF(pk, "ell_fallback_r", 0u, &e->fallbackR) == FALSE))
-        {
-            Trk_Log(TRK_LOG_ERR, "model: 解码参数缺失或非法");
-            Trk_ModelClose();
-            return FALSE;
-        }
-        b->hm = hm;
-        b->nmsThres = 0.f;   // ellipse 解码不用 circle 阈值
-        b->nmsWx = 1.f;
-        b->nmsWy = 1.f;
+        Trk_Log(TRK_LOG_INFO, "model: 稀疏图采用 nn_com 串行回退, 未并行稀疏热点");
     }
-    // ---- 网格一致性: nn_com 的 pillarize 用编译期常量, 模型包须与之相符 ----
-    {
-        u32_t gx = 0u;
-        u32_t gy = 0u;
-
-        if ((mdlU(pk, "grid", 0u, &gx) == FALSE) || (mdlU(pk, "grid", 1u, &gy) == FALSE) ||
-            (gx != NNC_GRID_X) || (gy != NNC_GRID_Y))
-        {
-            Trk_Log(TRK_LOG_ERR, "model: 网格 %ux%u 与 nn_com %ux%u 不符", gx, gy, NNC_GRID_X, NNC_GRID_Y);
-            Trk_ModelClose();
-            return FALSE;
-        }
-    }
-    if (mdlBindBufs() == FALSE)
-    {
-        Trk_ModelClose();
-        return FALSE;
-    }
-    // 多核: 建线程池 (1 核不建, 走 nnc_net_run 原路径)
-    gMdlCoreNum = (cfg->coreNum > 1u) ? (u32_t)cfg->coreNum : 1u;
-    gMdlCoreMask = (u32_t)cfg->coreMask;
-    if ((gMdlCoreNum > 1u) && (Trk_PlatInit(gMdlCoreNum, gMdlCoreMask) == FALSE))
-    {
-        Trk_Log(TRK_LOG_ERR, "model: 线程池初始化失败 (coreNum=%u, mask=0x%x)", gMdlCoreNum,
-                gMdlCoreMask);
-        Trk_ModelClose();
-        return FALSE;
-    }
-    gMdlLoaded = 1u;
-    Trk_Log(TRK_LOG_INFO, "model: %u op / %u 层 / %u 段, 权重 %u B, coreNum=%u", pk->nOps,
-            pk->nLayers, pk->nSegs, pk->weightsBytes, gMdlCoreNum);
+    Trk_Log(TRK_LOG_INFO, "model: %s %s %u op, %u tensor, coreNum=%u attention_limit=%u reuse=%u",
+            dirs[0], first->extended ? "扩展包" : "legacy包", first->nOps, first->nTensors,
+            gMdlCoreNum, (u32_t)NNC_ATTN_MAX_M, (u32_t)gMdlReuse);
     return TRUE;
 }
 
-// 单帧推理: pts6 (N,6) → dets; 返回检测数 (推理失败返回 0, 状态复位)
-u32_t Trk_ModelRun(const f32_t* pts6, u32_t n, Nnc_Det_t* dets, u32_t cap)
+u8_t Trk_ModelOpen(const char* dir, const Trk_Cfg_t* cfg)
+{
+    const char* dirs[1];
+
+    dirs[0] = dir;
+    return Trk_ModelOpenBranches(dirs, 1u, cfg);
+}
+
+u32_t Trk_ModelBranchCount(void)
+{
+    return gMdlCount;
+}
+
+// 测试/对照用: 关闭复用得到"三支各持"基线; 须在 Open 前调用
+void Trk_ModelSetReuse(u8_t on)
+{
+    gReuseWant = (on != 0u) ? 1u : 0u;
+}
+
+u8_t Trk_ModelReuseEnabled(void)
+{
+    return gMdlReuse;
+}
+
+// 分支图执行: inputs 按 input buf id 升序, 包持有内存绝不指向调用方
+static u8_t mdlExec(MdlInst_t* m, const Nnc_Tensor_t* inputs, u32_t count)
+{
+    u32_t i, k = 0u;
+    const Trk_ModelPack_t* pk = &m->pack;
+    Nnc_Ctx_t* ctx = m->ctx;
+
+    if (!m->loaded || (inputs == NULL))
+    {
+        return FALSE;
+    }
+    if (!mdlBindCtx(m) || !mdlBindWs(m))
+    {
+        return FALSE;
+    }
+    mdlArmCanary(m);
+    if (count != (pk->extended ? pk->nInputs : 1u))
+    {
+        goto bad;
+    }
+    for (i = 0u; i < NNC_NUM_BUF; i++)
+    {
+        if ((pk->extended && pk->input[i]) || (!pk->extended && i == 0u))
+        {
+            Nnc_Tensor_t* dst = &ctx->buf[i];
+            const Nnc_Tensor_t* src = &inputs[k++];
+            u64_t n;
+            u32_t elem = (pk->extended && pk->tensors[i].u16) ? 2u : 4u;
+            if ((src->c > 65535u) || (src->h > 65535u) || (src->w > 65535u))
+            {
+                goto bad;
+            }
+            n = (u64_t)src->c * src->h * src->w;
+            if ((n > dst->cap) || ((n != 0u) && (src->data == NULL)) ||
+                (src->c != dst->c && pk->extended) || (src->w != dst->w && pk->extended))
+            {
+                goto bad;
+            }
+            if (m->post && ((src->c != 1u) || (src->w != 6u) || (src->h > 65535u)))
+            {
+                goto bad;
+            }
+            if (n && (src->data != dst->data))   // 指向 arena 输入区时零拷贝, 其余外部输入仍复制
+            {
+                memcpy(dst->data, src->data, (size_t)n * elem);
+            }
+            dst->c = src->c;
+            dst->h = src->h;
+            dst->w = src->w;
+        }
+    }
+    if (gMdlCoreNum > 1u)
+    {
+        if (!Trk_SchedRun(ctx, gMdlCoreNum, gMdlCoreMask))
+        {
+            goto bad;
+        }
+    }
+    else if (!nnc_net_run(ctx))
+    {
+        goto bad;
+    }
+    if (!mdlArenaOk(m))
+    {
+        Trk_Log(TRK_LOG_ERR, "model: v2 arena canary 越界");
+        goto bad;
+    }
+    m->lastM = ctx->pillarNum;
+    return TRUE;
+bad:
+    ctx->state = Nnc_State_Fault;
+    ctx->detNum = 0u;
+    return FALSE;
+}
+
+u8_t Trk_ModelExecute(const Nnc_Tensor_t* inputs, u32_t count)
+{
+    return mdlExec(&gMdl[0], inputs, count);
+}
+
+u8_t Trk_ModelBranchExecute(u32_t idx, const Nnc_Tensor_t* inputs, u32_t count)
+{
+    return (idx < gMdlCount) ? mdlExec(&gMdl[idx], inputs, count) : FALSE;
+}
+
+const Nnc_Ctx_t* Trk_ModelContext(void)
+{
+    return (gMdlCount != 0u) ? gMdl[0].ctx : NULL;
+}
+
+const Nnc_Ctx_t* Trk_ModelBranchContext(u32_t idx)
+{
+    if (idx >= gMdlCount)
+    {
+        return NULL;
+    }
+    if (gMdlReuse && (idx > 0u))
+    {
+        // 共享 ctx: 绑定该支参数并回填末次柱数, 供逐支读取 M/state (只读诊断口径)
+        if (!mdlBindCtx(&gMdl[idx]))
+        {
+            return NULL;
+        }
+        gMdl[idx].ctx->pillarNum = gMdl[idx].lastM;
+    }
+    return gMdl[idx].ctx;
+}
+
+// 输入区直通: 返回唯一图输入张量 (v2 包 = arena 内 pts 区, legacy 包 = buf0 独立内存);
+// 调用方按每帧实际点数写 data[0..n*6), 推理直接消费该区, 不再复制; 未加载返回 FALSE
+static u8_t mdlInputBuf(const MdlInst_t* m, Nnc_Tensor_t* out)
+{
+    const Trk_ModelPack_t* pk = &m->pack;
+    u32_t i;
+
+    if (!m->loaded || (out == NULL))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < NNC_NUM_BUF; i++)
+    {
+        if ((pk->extended && pk->input[i]) || (!pk->extended && (i == 0u)))
+        {
+            *out = m->ctx->buf[i];
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+u8_t Trk_ModelInputBuf(Nnc_Tensor_t* out)
+{
+    return mdlInputBuf(&gMdl[0], out);
+}
+
+u8_t Trk_ModelBranchInputBuf(u32_t idx, Nnc_Tensor_t* out)
+{
+    return (idx < gMdlCount) ? mdlInputBuf(&gMdl[idx], out) : FALSE;
+}
+
+void Trk_ModelSetHook(void (*hook)(void* arg, u32_t opIndex), void* arg)
 {
     u32_t i;
 
-    if ((gMdlLoaded == 0u) || (pts6 == NULL) || (dets == NULL))
+    // 复用模式下三支共用一个 ctx, 设一次即可; 不复用时逐支设置, 供三支逐 op dump
+    for (i = 0u; (i < gMdlCount) && (i < TRK_MAX_BRANCH); i++)
+    {
+        if (gMdl[i].ctx != NULL)
+        {
+            gMdl[i].ctx->hook = hook;
+            gMdl[i].ctx->hookArg = arg;
+        }
+    }
+}
+
+// 单分支: 推理 + 该支解码; 返回检测数 (TRK_MODEL_FAILED 表示 Fault)
+static u32_t mdlRunOne(u32_t idx, const f32_t* pts6, u32_t n, Nnc_Det_t* dets, u32_t cap)
+{
+    MdlInst_t* m = &gMdl[idx];
+    Nnc_Tensor_t input;
+    uint32_t i;
+
+    if (!m->loaded || !m->post || (dets == NULL))
+    {
+        return TRK_MODEL_FAILED;
+    }
+    memset(&input, 0, sizeof(input));
+    input.data = (f32_t*)pts6;
+    input.c = 1u;
+    input.h = n;
+    input.w = 6u;
+    if (!mdlExec(m, &input, 1u))
+    {
+        Trk_Log(TRK_LOG_ERR, "model: 分支%u 推理Fault N=%u M=%u attention_limit=%u", idx, n,
+                m->ctx->pillarNum, (u32_t)NNC_ATTN_MAX_M);
+        return TRK_MODEL_FAILED;
+    }
+    // legacy 已在尾部 decode; 扩展包止于 logits, 仅在这里显式后处理一次
+    if (m->pack.extended && !Trk_PostprocessRun(m->ctx, &m->ctx->buf[m->out], &m->ctx->param.ell[0]))
+    {
+        return TRK_MODEL_FAILED;
+    }
+    if (m->ctx->detNum > cap)
+    {
+        m->ctx->detNum = 0u;
+        m->ctx->state = Nnc_State_Fault;
+        return TRK_MODEL_FAILED;
+    }
+    for (i = 0u; i < m->ctx->detNum; i++)
+    {
+        dets[i] = m->ctx->det[i];
+    }
+    m->lastM = m->ctx->pillarNum;
+    return m->ctx->detNum;
+}
+
+u32_t Trk_ModelRun(const f32_t* pts6, u32_t n, Nnc_Det_t* dets, u32_t cap)
+{
+    return mdlRunOne(0u, pts6, n, dets, cap);
+}
+
+u32_t Trk_ModelBranchRun(u32_t idx, const f32_t* pts6, u32_t n, Nnc_Det_t* dets, u32_t cap)
+{
+    return (idx < gMdlCount) ? mdlRunOne(idx, pts6, n, dets, cap) : TRK_MODEL_FAILED;
+}
+
+// 多分支串行: 各支按自己几何执行/解码, 合并后过一次全局 velocity-ellipse NMS
+u32_t Trk_ModelRunBranches(const f32_t* pts6, u32_t n, Nnc_Det_t* dets, u32_t cap)
+{
+    static Nnc_Det_t merged[TRK_MERGE_IN_MAX];
+    u32_t total = 0u;
+    u32_t b;
+
+    if (!dets || (gMdlCount == 0u))
+    {
+        return TRK_MODEL_FAILED;
+    }
+    for (b = 0u; b < gMdlCount; b++)
+    {
+        u32_t got = mdlRunOne(b, pts6, n, &merged[total],
+                              (u32_t)(TRK_MERGE_IN_MAX - total));
+        if (got == TRK_MODEL_FAILED)
+        {
+            return TRK_MODEL_FAILED;
+        }
+        total += got;
+    }
+    // 全局合并参数取首支 (三支 GLOBAL_NMS 同源); 无候选或 cap=0 时直接返回 0
+    if (cap == 0u)
     {
         return 0u;
     }
-    if (n > 65535u)   // 柱内点索引是 u16
+    if (total > 1u)
     {
-        n = 65535u;
+        total = Trk_DetMergeEllipse(merged, total, &gMdl[0].ctx->param.ell[0], dets, cap);
     }
-    // Fault 后 nnc_net_run 直接返回 FALSE: 每帧从 Ready 起跑, 上帧失败不影响本帧
-    gMdlCtx.state = Nnc_State_Ready;
-    gMdlCtx.detNum = 0u;
-    gMdlCtx.buf[MDL_BUF_PTS].data = (f32_t*)pts6;
-    gMdlCtx.buf[MDL_BUF_PTS].c = 1u;
-    gMdlCtx.buf[MDL_BUF_PTS].h = n;
-    gMdlCtx.buf[MDL_BUF_PTS].w = TRK_PTS_FEAT;
-    gMdlCtx.buf[MDL_BUF_PTS].cap = n * TRK_PTS_FEAT;
+    else if (total == 1u)
     {
-        u8_t ok;
-
-        if (gMdlCoreNum > 1u)
-        {
-            ok = Trk_SchedRun(&gMdlCtx, gMdlCoreNum, gMdlCoreMask);
-        }
-        else
-        {
-            ok = nnc_net_run(&gMdlCtx);
-        }
-        if (ok == FALSE)
-        {
-            Trk_Log(TRK_LOG_INFO, "model: 本帧推理失败 (state=%d), 无检测", (int)gMdlCtx.state);
-            return 0u;
-        }
+        dets[0] = merged[0];
     }
-    if (gMdlCtx.detNum > cap)
-    {
-        gMdlCtx.detNum = cap;
-    }
-    for (i = 0u; i < gMdlCtx.detNum; i++)
-    {
-        dets[i] = gMdlCtx.det[i];
-    }
-    return gMdlCtx.detNum;
+    return total;
 }
 
 void Trk_ModelClose(void)
@@ -338,15 +1046,12 @@ void Trk_ModelClose(void)
 
     Trk_PlatDeinit();
     Trk_SchedDeinit();
+    // 首支 (权重持有者) 先释放, 借用者只清指针
+    for (i = 0u; i < TRK_MAX_BRANCH; i++)
+    {
+        mdlInstClose(&gMdl[i]);
+    }
+    gMdlCount = 0u;
     gMdlCoreNum = 1u;
     gMdlCoreMask = 0u;
-    for (i = 1u; i < NNC_NUM_BUF; i++)
-    {
-        // 释放后必须置 NULL: Close 会被 Init/Deinit/Open 重复调用, 悬空指针会导致 double free
-        free(gMdlCtx.buf[i].data);
-        gMdlCtx.buf[i].data = NULL;
-        gMdlCtx.buf[i].cap = 0u;
-    }
-    Trk_ModelPackRelease(&gMdlPack);
-    gMdlLoaded = 0u;
 }

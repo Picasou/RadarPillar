@@ -322,76 +322,148 @@ sparse_build     syn_dense_full_s1                  max_abs 0              17434
 sparse_build     syn_dense_full_s2                  max_abs 0              43601/43601 PASS
 sparse_build     syn_dense_full_subm                max_abs 0              174344/174344 PASS
 sparse_subm      real_00061388                      max_abs 4.76837e-07    1387/1387 PASS
+sparse_subm      real_00061388                      neon-ref max_abs 4.76837e-07    1344/1344 coords OK PASS
 sparse_strided   real_00061388                      max_abs 7.15256e-07    2707/2707 PASS
-sparse_subm      real_raw_00061388                  max_abs 2.98023e-07    1387/1387 PASS
+sparse_strided   real_00061388                      neon-ref max_abs 4.76837e-07    2624/2624 coords OK PASS
+sparse_subm      real_raw_00061388                  max_abs 2.38419e-07    1387/1387 PASS
+sparse_subm      real_raw_00061388                  neon-ref max_abs 2.38419e-07    1344/1344 coords OK PASS
 sparse_subm      real_00013714                      max_abs 9.53674e-07    3895/3895 PASS
+sparse_subm      real_00013714                      neon-ref max_abs 4.76837e-07    3776/3776 coords OK PASS
 sparse_strided   real_00013714                      max_abs 9.53674e-07    7327/7327 PASS
+sparse_strided   real_00013714                      neon-ref max_abs 4.76837e-07    7104/7104 coords OK PASS
 sparse_subm      real_raw_00013714                  max_abs 4.76837e-07    3895/3895 PASS
-sparse_subm      real_00047017                      max_abs 1.90735e-06    6799/6799 PASS
+sparse_subm      real_raw_00013714                  neon-ref max_abs 4.76837e-07    3776/3776 coords OK PASS
+sparse_subm      real_00047017                      max_abs 9.53674e-07    6799/6799 PASS
+sparse_subm      real_00047017                      neon-ref max_abs 9.53674e-07    6592/6592 coords OK PASS
 sparse_strided   real_00047017                      max_abs 9.53674e-07    11221/11221 PASS
+sparse_strided   real_00047017                      neon-ref max_abs 9.53674e-07    10880/10880 coords OK PASS
 sparse_subm      real_raw_00047017                  max_abs 4.76837e-07    6799/6799 PASS
+sparse_subm      real_raw_00047017                  neon-ref max_abs 2.98023e-07    6592/6592 coords OK PASS
 sparse_subm      real_00038245                      max_abs 9.53674e-07    8449/8449 PASS
+sparse_subm      real_00038245                      neon-ref max_abs 9.53674e-07    8192/8192 coords OK PASS
 sparse_strided   real_00038245                      max_abs 9.53674e-07    13597/13597 PASS
-sparse_subm      real_raw_00038245                  max_abs 4.76837e-07    8449/8449 PASS
+sparse_strided   real_00038245                      neon-ref max_abs 9.53674e-07    13184/13184 coords OK PASS
+sparse_subm      real_raw_00038245                  max_abs 3.57628e-07    8449/8449 PASS
+sparse_subm      real_raw_00038245                  neon-ref max_abs 2.38419e-07    8192/8192 coords OK PASS
 sparse_subm      real_00009244                      max_abs 9.53674e-07    8977/8977 PASS
+sparse_subm      real_00009244                      neon-ref max_abs 9.53674e-07    8704/8704 coords OK PASS
 sparse_strided   real_00009244                      max_abs 9.53674e-07    14059/14059 PASS
+sparse_strided   real_00009244                      neon-ref max_abs 4.76837e-07    13632/13632 coords OK PASS
 sparse_subm      real_raw_00009244                  max_abs 4.76837e-07    8977/8977 PASS
-sparse_subm      real_00001356                      max_abs 1.43051e-06    9967/9967 PASS
+sparse_subm      real_raw_00009244                  neon-ref max_abs 4.76837e-07    8704/8704 coords OK PASS
+sparse_subm      real_00001356                      max_abs 9.53674e-07    9967/9967 PASS
+sparse_subm      real_00001356                      neon-ref max_abs 9.53674e-07    9664/9664 coords OK PASS
 sparse_strided   real_00001356                      max_abs 9.53674e-07    16897/16897 PASS
-sparse_subm      real_raw_00001356                  max_abs 3.57628e-07    9967/9967 PASS
+sparse_strided   real_00001356                      neon-ref max_abs 4.76837e-07    16384/16384 coords OK PASS
+sparse_subm      real_raw_00001356                  max_abs 2.38419e-07    9967/9967 PASS
+sparse_subm      real_raw_00001356                  neon-ref max_abs 3.57628e-07    9664/9664 coords OK PASS
 sparse_subm      real_00001354                      max_abs 9.53674e-07    10759/10759 PASS
+sparse_subm      real_00001354                      neon-ref max_abs 9.53674e-07    10432/10432 coords OK PASS
 sparse_strided   real_00001354                      max_abs 1.90735e-06    18745/18745 PASS
+sparse_strided   real_00001354                      neon-ref max_abs 4.76837e-07    18176/18176 coords OK PASS
 sparse_subm      real_raw_00001354                  max_abs 4.76837e-07    10759/10759 PASS
-sparse_subm      real_00030387                      max_abs 1.19209e-06    11353/11353 PASS
+sparse_subm      real_raw_00001354                  neon-ref max_abs 4.76837e-07    10432/10432 coords OK PASS
+sparse_subm      real_00030387                      max_abs 9.53674e-07    11353/11353 PASS
+sparse_subm      real_00030387                      neon-ref max_abs 9.53674e-07    11008/11008 coords OK PASS
 sparse_strided   real_00030387                      max_abs 9.53674e-07    19141/19141 PASS
+sparse_strided   real_00030387                      neon-ref max_abs 9.53674e-07    18560/18560 coords OK PASS
 sparse_subm      real_raw_00030387                  max_abs 4.76837e-07    11353/11353 PASS
+sparse_subm      real_raw_00030387                  neon-ref max_abs 4.76837e-07    11008/11008 coords OK PASS
 sparse_subm      syn_m1                             max_abs 1.43051e-06    67/67 PASS
+sparse_subm      syn_m1                             neon-ref max_abs 0              64/64 coords OK PASS
 sparse_strided   syn_m1                             max_abs 9.53674e-07    265/265 PASS
-sparse_subm      syn_m8                             max_abs 5.72205e-06    529/529 PASS
+sparse_strided   syn_m1                             neon-ref max_abs 0              256/256 coords OK PASS
+sparse_subm      syn_m8                             max_abs 7.62939e-06    529/529 PASS
+sparse_subm      syn_m8                             neon-ref max_abs 1.90735e-06    512/512 coords OK PASS
 sparse_strided   syn_m8                             max_abs 1.90735e-06    991/991 PASS
-sparse_subm      syn_m64                            max_abs 1.90735e-06    4225/4225 PASS
+sparse_strided   syn_m8                             neon-ref max_abs 0              960/960 coords OK PASS
+sparse_subm      syn_m64                            max_abs 0              4225/4225 PASS
+sparse_subm      syn_m64                            neon-ref max_abs 1.90735e-06    4096/4096 coords OK PASS
 sparse_strided   syn_m64                            max_abs 2.86102e-06    9439/9439 PASS
+sparse_strided   syn_m64                            neon-ref max_abs 2.86102e-06    9152/9152 coords OK PASS
 sparse_subm      syn_m512                           max_abs 3.8147e-06     33793/33793 PASS
+sparse_subm      syn_m512                           neon-ref max_abs 3.8147e-06     32768/32768 coords OK PASS
 sparse_strided   syn_m512                           max_abs 3.8147e-06     66463/66463 PASS
+sparse_strided   syn_m512                           neon-ref max_abs 5.72205e-06    64448/64448 coords OK PASS
 sparse_subm      syn_m1024                          max_abs 3.8147e-06     67585/67585 PASS
+sparse_subm      syn_m1024                          neon-ref max_abs 3.8147e-06     65536/65536 coords OK PASS
 sparse_strided   syn_m1024                          max_abs 5.72205e-06    115501/115501 PASS
+sparse_strided   syn_m1024                          neon-ref max_abs 3.8147e-06     112000/112000 coords OK PASS
 sparse_subm      syn_dense2048                      max_abs 5.72205e-06    135169/135169 PASS
-sparse_strided   syn_dense2048                      max_abs 5.72205e-06    187837/187837 PASS
-sparse_chain     real_00039549_blk0_l0              max_abs 1.43051e-06    23761/23761 PASS
-sparse_chain     real_00039549_blk0_l1              max_abs 9.53674e-07    23761/23761 PASS
-sparse_chain     real_00039549_blk0_l2              max_abs 4.76837e-07    23761/23761 PASS
+sparse_subm      syn_dense2048                      neon-ref max_abs 3.8147e-06     131072/131072 coords OK PASS
+sparse_strided   syn_dense2048                      max_abs 4.76837e-06    187837/187837 PASS
+sparse_strided   syn_dense2048                      neon-ref max_abs 3.8147e-06     182144/182144 coords OK PASS
+sparse_chain     real_00039549_blk0_l0              max_abs 1.90735e-06    23761/23761 PASS
+sparse_chain     real_00039549_blk0_l0              neon-ref max_abs 1.43051e-06    23040/23040 coords OK PASS
+sparse_chain     real_00039549_blk0_l1              max_abs 1.43051e-06    23761/23761 PASS
+sparse_chain     real_00039549_blk0_l1              neon-ref max_abs 9.53674e-07    23040/23040 coords OK PASS
+sparse_chain     real_00039549_blk0_l2              max_abs 9.53674e-07    23761/23761 PASS
+sparse_chain     real_00039549_blk0_l2              neon-ref max_abs 9.53674e-07    23040/23040 coords OK PASS
 sparse_chain     real_00039549_blk0_l3              max_abs 4.76837e-07    23761/23761 PASS
-sparse_chain     real_00039549_blk1_l0              max_abs 2.38419e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk0_l3              neon-ref max_abs 4.76837e-07    23040/23040 coords OK PASS
+sparse_chain     real_00039549_blk1_l0              max_abs 3.57628e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l0              neon-ref max_abs 2.38419e-07    20608/20608 coords OK PASS
 sparse_chain     real_00039549_blk1_l1              max_abs 2.38419e-07    21253/21253 PASS
-sparse_chain     real_00039549_blk1_l2              max_abs 2.98023e-07    21253/21253 PASS
-sparse_chain     real_00039549_blk1_l3              max_abs 2.98023e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l1              neon-ref max_abs 2.38419e-07    20608/20608 coords OK PASS
+sparse_chain     real_00039549_blk1_l2              max_abs 2.38419e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l2              neon-ref max_abs 1.78814e-07    20608/20608 coords OK PASS
+sparse_chain     real_00039549_blk1_l3              max_abs 2.38419e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l3              neon-ref max_abs 2.38419e-07    20608/20608 coords OK PASS
 sparse_chain     real_00039549_blk1_l4              max_abs 2.38419e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l4              neon-ref max_abs 2.38419e-07    20608/20608 coords OK PASS
 sparse_chain     real_00039549_blk1_l5              max_abs 1.78814e-07    21253/21253 PASS
+sparse_chain     real_00039549_blk1_l5              neon-ref max_abs 1.19209e-07    20608/20608 coords OK PASS
 sparse_chain     real_00039549_blk2_l0              max_abs 1.78814e-07    12475/12475 PASS
+sparse_chain     real_00039549_blk2_l0              neon-ref max_abs 1.19209e-07    12096/12096 coords OK PASS
 sparse_chain     real_00039549_blk2_l1              max_abs 1.78814e-07    12475/12475 PASS
-sparse_chain     real_00039549_blk2_l2              max_abs 8.9407e-08     12475/12475 PASS
+sparse_chain     real_00039549_blk2_l1              neon-ref max_abs 1.78814e-07    12096/12096 coords OK PASS
+sparse_chain     real_00039549_blk2_l2              max_abs 1.19209e-07    12475/12475 PASS
+sparse_chain     real_00039549_blk2_l2              neon-ref max_abs 1.19209e-07    12096/12096 coords OK PASS
 sparse_chain     real_00039549_blk2_l3              max_abs 8.9407e-08     12475/12475 PASS
+sparse_chain     real_00039549_blk2_l3              neon-ref max_abs 8.9407e-08     12096/12096 coords OK PASS
 sparse_chain     real_00039549_blk2_l4              max_abs 1.19209e-07    12475/12475 PASS
+sparse_chain     real_00039549_blk2_l4              neon-ref max_abs 1.19209e-07    12096/12096 coords OK PASS
 sparse_chain     real_00039549_blk2_l5              max_abs 1.19209e-07    12475/12475 PASS
-sparse_chain     real_00024955_blk0_l0              max_abs 1.43051e-06    31153/31153 PASS
+sparse_chain     real_00039549_blk2_l5              neon-ref max_abs 1.19209e-07    12096/12096 coords OK PASS
+sparse_chain     real_00024955_blk0_l0              max_abs 9.53674e-07    31153/31153 PASS
+sparse_chain     real_00024955_blk0_l0              neon-ref max_abs 9.53674e-07    30208/30208 coords OK PASS
 sparse_chain     real_00024955_blk0_l1              max_abs 1.3113e-06     31153/31153 PASS
+sparse_chain     real_00024955_blk0_l1              neon-ref max_abs 4.76837e-07    30208/30208 coords OK PASS
 sparse_chain     real_00024955_blk0_l2              max_abs 4.76837e-07    31153/31153 PASS
-sparse_chain     real_00024955_blk0_l3              max_abs 3.57628e-07    31153/31153 PASS
+sparse_chain     real_00024955_blk0_l2              neon-ref max_abs 4.76837e-07    30208/30208 coords OK PASS
+sparse_chain     real_00024955_blk0_l3              max_abs 2.68221e-07    31153/31153 PASS
+sparse_chain     real_00024955_blk0_l3              neon-ref max_abs 2.38419e-07    30208/30208 coords OK PASS
 sparse_chain     real_00024955_blk1_l0              max_abs 2.38419e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l0              neon-ref max_abs 2.38419e-07    23232/23232 coords OK PASS
 sparse_chain     real_00024955_blk1_l1              max_abs 2.38419e-07    23959/23959 PASS
-sparse_chain     real_00024955_blk1_l2              max_abs 1.78814e-07    23959/23959 PASS
-sparse_chain     real_00024955_blk1_l3              max_abs 3.57628e-07    23959/23959 PASS
-sparse_chain     real_00024955_blk1_l4              max_abs 1.19209e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l1              neon-ref max_abs 2.38419e-07    23232/23232 coords OK PASS
+sparse_chain     real_00024955_blk1_l2              max_abs 1.19209e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l2              neon-ref max_abs 1.49012e-07    23232/23232 coords OK PASS
+sparse_chain     real_00024955_blk1_l3              max_abs 2.38419e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l3              neon-ref max_abs 3.57628e-07    23232/23232 coords OK PASS
+sparse_chain     real_00024955_blk1_l4              max_abs 2.38419e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l4              neon-ref max_abs 2.38419e-07    23232/23232 coords OK PASS
 sparse_chain     real_00024955_blk1_l5              max_abs 2.38419e-07    23959/23959 PASS
+sparse_chain     real_00024955_blk1_l5              neon-ref max_abs 2.38419e-07    23232/23232 coords OK PASS
 sparse_chain     real_00024955_blk2_l0              max_abs 1.19209e-07    12145/12145 PASS
-sparse_chain     real_00024955_blk2_l1              max_abs 1.93715e-07    12145/12145 PASS
-sparse_chain     real_00024955_blk2_l2              max_abs 1.49012e-07    12145/12145 PASS
-sparse_chain     real_00024955_blk2_l3              max_abs 1.19209e-07    12145/12145 PASS
-sparse_chain     real_00024955_blk2_l4              max_abs 1.3411e-07     12145/12145 PASS
+sparse_chain     real_00024955_blk2_l0              neon-ref max_abs 1.19209e-07    11776/11776 coords OK PASS
+sparse_chain     real_00024955_blk2_l1              max_abs 1.78814e-07    12145/12145 PASS
+sparse_chain     real_00024955_blk2_l1              neon-ref max_abs 1.78814e-07    11776/11776 coords OK PASS
+sparse_chain     real_00024955_blk2_l2              max_abs 1.19209e-07    12145/12145 PASS
+sparse_chain     real_00024955_blk2_l2              neon-ref max_abs 1.19209e-07    11776/11776 coords OK PASS
+sparse_chain     real_00024955_blk2_l3              max_abs 8.9407e-08     12145/12145 PASS
+sparse_chain     real_00024955_blk2_l3              neon-ref max_abs 1.19209e-07    11776/11776 coords OK PASS
+sparse_chain     real_00024955_blk2_l4              max_abs 1.19209e-07    12145/12145 PASS
+sparse_chain     real_00024955_blk2_l4              neon-ref max_abs 7.45058e-08    11776/11776 coords OK PASS
 sparse_chain     real_00024955_blk2_l5              max_abs 1.19209e-07    12145/12145 PASS
+sparse_chain     real_00024955_blk2_l5              neon-ref max_abs 1.19209e-07    11776/11776 coords OK PASS
 sparse_to_dense  syn_grid                           max_abs 0              1024/1024 PASS
+sparse_to_dense  syn_grid                           neon-ref max_abs 0              1024/1024 PASS
 sparse_to_dense  real_00061388                      max_abs 0              672/672 PASS
+sparse_to_dense  real_00061388                      neon-ref max_abs 0              512000/512000 PASS
 sparse_to_dense  real_00013714                      max_abs 0              1888/1888 PASS
+sparse_to_dense  real_00013714                      neon-ref max_abs 0              512000/512000 PASS
 sparse_from_dense syn_grid                           max_abs 0              40/40 PASS
+sparse_from_dense syn_grid                           neon-ref max_abs 0              40/40 PASS
 # 汇总: 用例 301, PASS 301, FAIL 0, SKIP 0
-# neon vs ref (atol 1e-5 + rtol 1e-5): 用例 92, PASS 92, FAIL 0
+# neon vs ref (atol 1e-5 + rtol 1e-5): 用例 164, PASS 164, FAIL 0

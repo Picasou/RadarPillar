@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <string.h>
 
 #include "nnc_net_test.h"
 
@@ -41,10 +42,14 @@ u32_t net_test_audit(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
     audit_row(sum, "pillar[3096]", sizeof(probe.pillar), total);
     audit_row(sum, "det+cand", sizeof(probe.det) + sizeof(probe.cand), total);
     audit_row(sum, "cellToPillar", sizeof(probe.cellToPillar), total);
-    audit_row(sum, "attn 工作区", sizeof(probe.attnQkv) + sizeof(probe.attnKt) + sizeof(probe.attnVp) +
-                                    sizeof(probe.attnRow) + sizeof(probe.attnWt), total);
-    audit_row(sum, "vfe 工作区", sizeof(probe.vfeWt) + sizeof(probe.vfeFeat) + sizeof(probe.vfeOut), total);
-    audit_row(sum, "im2col + convOut", sizeof(probe.im2col) + sizeof(probe.convOut), total);
+    // 阶段 scratch 不再内嵌: 共享 attention 一份, 每核 stage union + 量化 tile
+    memset(&probe, 0, sizeof(probe));
+    probe.ws.capacity = 11264u;   // standalone 标准 tile 计划 (64/8/64)
+    probe.ws.positions = 64u;
+    probe.ws.channels = 8u;
+    probe.ws.reduction = 64u;
+    audit_row(sum, "工作区-共享(attention)", nnc_workspace_shared_bytes(&probe), total);
+    audit_row(sum, "工作区-每核(stage union+tile)", nnc_workspace_core_bytes(&probe), total);
     audit_row(sum, "sparseMapIn/Out", sizeof(probe.sparseMapIn) + sizeof(probe.sparseMapOut), total);
     audit_row(sum, "sparse 坐标双缓冲", sizeof(probe.sparseCoordBuf), total);
     audit_row(sum, "sparse 规则表 (pair+off+npl)", sizeof(probe.sparsePair) + sizeof(probe.sparsePairOff) +

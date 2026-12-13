@@ -1,0 +1,258 @@
+{
+  "source_worktree": "/home/admin/orca/workspaces/RadarPillar/nn-com-netrun",
+  "source_git_head": "3d6e1b73e3056136f71fca3f458ce15c6d382f6a",
+  "source_diff_sha256": "12082476106a94ed7a5f8e8001f425c80b72cb8b2a4c39fb2e8567c32cd3a70c",
+  "target_git_head_before": "755a95204da4e2b2fb5958352b278c8839bb3768",
+  "files": [
+    {
+      "path": "tracker/nn_com/include/nnc_cfg.h",
+      "source_sha256": "d442ee659e36aa6129cc04fe51d5a61332b2e5135f632ccaab01d784770a0a4a",
+      "target_before": "changed",
+      "target_sha256": "d442ee659e36aa6129cc04fe51d5a61332b2e5135f632ccaab01d784770a0a4a",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/include/nnc_com.h",
+      "source_sha256": "83101670aa7536da6466f6e4cc1907a879c39bde5f0f1852756cb6357b0078af",
+      "target_before": "changed",
+      "target_sha256": "83101670aa7536da6466f6e4cc1907a879c39bde5f0f1852756cb6357b0078af",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/nn_com.mak",
+      "source_sha256": "ef6e9a8041677ae3eeca704a8bc8c305faa8d850466b92c396f61db179eadedc",
+      "target_before": "changed",
+      "target_sha256": "01c67a5cacb03a1e576f61ac14380aeea755201b4b260da537334cabe5b684c5",
+      "local_adaptation": true
+    },
+    {
+      "path": "tracker/nn_com/src/neon/nnc_sparse_from_dense_neon.c",
+      "source_sha256": "7d66ae01971eee8480e6b52b12b57a8f6d45259b15e0247ff013c407c2cd9589",
+      "target_before": "new",
+      "target_sha256": "7d66ae01971eee8480e6b52b12b57a8f6d45259b15e0247ff013c407c2cd9589",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/neon/nnc_sparse_strided_neon.c",
+      "source_sha256": "0fa94a480b2f2b994ff15d2fe70503583fef1cdb836c91889445a1b65a9990c4",
+      "target_before": "new",
+      "target_sha256": "0fa94a480b2f2b994ff15d2fe70503583fef1cdb836c91889445a1b65a9990c4",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/neon/nnc_sparse_subm_neon.c",
+      "source_sha256": "71bfbf4161ef7037e44d202da0ad819423607732a722d10aaf349041178f672f",
+      "target_before": "new",
+      "target_sha256": "71bfbf4161ef7037e44d202da0ad819423607732a722d10aaf349041178f672f",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/neon/nnc_sparse_to_dense_neon.c",
+      "source_sha256": "e434758a14c69ea497659bf8d6e0f1d69ce9e87c22919eb3a47009e5aa427a4c",
+      "target_before": "new",
+      "target_sha256": "e434758a14c69ea497659bf8d6e0f1d69ce9e87c22919eb3a47009e5aa427a4c",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/ref/nnc_net_run.c",
+      "source_sha256": "18b66ffc9175a0d75d7f024bc54048e6bafd6dfa401588764bbacffed6ae2802",
+      "target_before": "changed",
+      "target_sha256": "18b66ffc9175a0d75d7f024bc54048e6bafd6dfa401588764bbacffed6ae2802",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/ref/nnc_sparse.c",
+      "source_sha256": "8e98a7e887f23a40d643f0036027d4f41f94afc7ee1b104390554a57042391d2",
+      "target_before": "new",
+      "target_sha256": "8e98a7e887f23a40d643f0036027d4f41f94afc7ee1b104390554a57042391d2",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/ref/nnc_sparse_from_dense.c",
+      "source_sha256": "8a4c26190917630830bf4f8960cb6463046c3405fc9cbcd4808ec9c9d958ff5c",
+      "target_before": "changed",
+      "target_sha256": "8a4c26190917630830bf4f8960cb6463046c3405fc9cbcd4808ec9c9d958ff5c",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/ref/nnc_sparse_strided.c",
+      "source_sha256": "515e63d784b4e75ce42649697ea7c784432ec4570b37150103db1bb49a85a8e0",
+      "target_before": "changed",
+      "target_sha256": "515e63d784b4e75ce42649697ea7c784432ec4570b37150103db1bb49a85a8e0",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/ref/nnc_sparse_subm.c",
+      "source_sha256": "1190fb1e510b1cbcac85469fe2ff2c1c976738b706f4b5a197862e8ed098e876",
+      "target_before": "changed",
+      "target_sha256": "1190fb1e510b1cbcac85469fe2ff2c1c976738b706f4b5a197862e8ed098e876",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/src/ref/nnc_sparse_to_dense.c",
+      "source_sha256": "d4d12c7ddc548bddfc4c1a57276db39de8494f5bcf38f6842b54214aa76bca86",
+      "target_before": "changed",
+      "target_sha256": "d4d12c7ddc548bddfc4c1a57276db39de8494f5bcf38f6842b54214aa76bca86",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/tools/export_dense_onnx.py",
+      "source_sha256": "a39a947e16f7f93a4f9bf7c577dbd12fcdf85208fbc1ab89e41439a98ad67719",
+      "target_before": "new",
+      "target_sha256": "a39a947e16f7f93a4f9bf7c577dbd12fcdf85208fbc1ab89e41439a98ad67719",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/tools/export_full_onnx.py",
+      "source_sha256": "fe34b8b2eb81e13bfa6fb44251cf231dcbbfffb176b437013352d99873834cf9",
+      "target_before": "new",
+      "target_sha256": "fe34b8b2eb81e13bfa6fb44251cf231dcbbfffb176b437013352d99873834cf9",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/tools/make_test_onnx.py",
+      "source_sha256": "8b59ee473bb3d945f43bafdb91f8eb46bd711dad20350cbdf0b644fd6d1022c7",
+      "target_before": "new",
+      "target_sha256": "cecd55d61ee5d5fa6cf1c8bf2cf0e5ecdb87ef8a5a46c524fb8be13c8c197a0b",
+      "local_adaptation": true
+    },
+    {
+      "path": "tracker/nn_com/tools/onnx_to_pack.py",
+      "source_sha256": "62ee1f156c7dfff3db8041bdc93d9a12411531e8de5af0f6c4855a1dc2b3390e",
+      "target_before": "new",
+      "target_sha256": "62ee1f156c7dfff3db8041bdc93d9a12411531e8de5af0f6c4855a1dc2b3390e",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/tools/test_onnx_pack.py",
+      "source_sha256": "d82c17158cde857c8015e3b8b14d5d6d76e63f44e9a42224db7106c22cf07c00",
+      "target_before": "new",
+      "target_sha256": "897ae49c45dbd7c8ef60c23ab0e32fc6a98e08e1f8dca33a69dd9bdea9b02526",
+      "local_adaptation": true
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_pack_run.c",
+      "source_sha256": "867d8de79b2b8d0be9d8a2f876699ce6e026bdfb0efd3de4858aa95f696dcbcf",
+      "target_before": "new",
+      "target_sha256": "867d8de79b2b8d0be9d8a2f876699ce6e026bdfb0efd3de4858aa95f696dcbcf",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_test.c",
+      "source_sha256": "e775df65b59176d487eb5859218f66a7ff5f87bc00902eaa6d6b07efef1c6d0d",
+      "target_before": "changed",
+      "target_sha256": "e775df65b59176d487eb5859218f66a7ff5f87bc00902eaa6d6b07efef1c6d0d",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/run_check.sh",
+      "source_sha256": "255e0202bf9bc8ef2a11f6a55d619dff960093de6ac3dcdaa947b52b47b13e4e",
+      "target_before": "changed",
+      "target_sha256": "d6a1f2ade0ce6f5ab4dcd76e9608eb081186d5b1a08b55f8c6b91bcf3f8c94b0",
+      "local_adaptation": true
+    },
+    {
+      "path": "tracker/c/model/gt548_full/trk_model.cfg",
+      "source_sha256": "9bf6ba354606aa02694b7c268ef801375db2a24ddd254a87061d1c2e1c7e45e9",
+      "target_before": "new",
+      "target_sha256": "9bf6ba354606aa02694b7c268ef801375db2a24ddd254a87061d1c2e1c7e45e9",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/c/model/gt548_full/weights.bin",
+      "source_sha256": "6a5a89db72d57d068c22af7ac3039f52a50391c3ea8058cf245511b79beda8a3",
+      "target_before": "new",
+      "target_sha256": "6a5a89db72d57d068c22af7ac3039f52a50391c3ea8058cf245511b79beda8a3",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/c/model/gt548_full/meta_flat.txt",
+      "source_sha256": "bf53394217e628f7765f74661102d10b4de70682a21bb6bd4d83ce5fb42fa8ec",
+      "target_before": "new",
+      "target_sha256": "bf53394217e628f7765f74661102d10b4de70682a21bb6bd4d83ce5fb42fa8ec",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_net_common.h",
+      "source_sha256": "adcf1fa8a06d82f9a33d5fdbdd32b534e5826b91c17b07dbcfcfcbd53f3a0b6e",
+      "target_before": "changed",
+      "target_sha256": "adcf1fa8a06d82f9a33d5fdbdd32b534e5826b91c17b07dbcfcfcbd53f3a0b6e",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_net_case.c",
+      "source_sha256": "d13d282aaa3fc2ebda39b60ecd6228ae62332eb7c5d09cd6ad812deec727e65a",
+      "target_before": "changed",
+      "target_sha256": "d13d282aaa3fc2ebda39b60ecd6228ae62332eb7c5d09cd6ad812deec727e65a",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_net_dense.c",
+      "source_sha256": "22f48a81d66b095cf25ad96a592913987eee7ac3856bfe9c0f689bffceb77d7b",
+      "target_before": "changed",
+      "target_sha256": "22f48a81d66b095cf25ad96a592913987eee7ac3856bfe9c0f689bffceb77d7b",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_net_ellipse.c",
+      "source_sha256": "dd162d4f6e1c08a63262d68d3734fa528e5ed56c0257b185fc3a3df70a491dc6",
+      "target_before": "changed",
+      "target_sha256": "dd162d4f6e1c08a63262d68d3734fa528e5ed56c0257b185fc3a3df70a491dc6",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_net_sparse.c",
+      "source_sha256": "d575266018360c8321a11dfc136175f0c7ddd1dd679ba8b59ed91ca8c601594d",
+      "target_before": "changed",
+      "target_sha256": "d575266018360c8321a11dfc136175f0c7ddd1dd679ba8b59ed91ca8c601594d",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_net_test.c",
+      "source_sha256": "dd1cf14747d27733b9e805cf06d0c2dcefd3aa75ad3d4660b8e04bf4bee8b2d1",
+      "target_before": "changed",
+      "target_sha256": "dd1cf14747d27733b9e805cf06d0c2dcefd3aa75ad3d4660b8e04bf4bee8b2d1",
+      "local_adaptation": false
+    },
+    {
+      "path": "tracker/nn_com/verify/nnc_net_test.h",
+      "source_sha256": "ffb39a50d487f683e081c06c0a6978c9837d7771a8ecb15ec341755fa54852bb",
+      "target_before": "changed",
+      "target_sha256": "ffb39a50d487f683e081c06c0a6978c9837d7771a8ecb15ec341755fa54852bb",
+      "local_adaptation": false
+    }
+  ],
+  "readonly_model_inputs": [
+    {
+      "path": "/home/admin/orca/workspaces/RadarPillar/nn-com-netrun/tracker/nn_com/build/onnx/gt548_full.layers.json",
+      "bytes": 1225,
+      "sha256": "6a6631122ef987622acdb1f87b37f430635312f7df15879f1baf5b45f9aa51d3"
+    },
+    {
+      "path": "/home/admin/orca/workspaces/RadarPillar/nn-com-netrun/tracker/nn_com/build/onnx/gt548_full.meta.json",
+      "bytes": 655,
+      "sha256": "014ea6d5a198b1304344d71591289dde25dd21e768ac58783dded1d8efd4e7c9"
+    },
+    {
+      "path": "/home/admin/orca/workspaces/RadarPillar/nn-com-netrun/tracker/nn_com/build/onnx/gt548_full.onnx",
+      "bytes": 3299495,
+      "sha256": "48194239a0babe0657890a2a491eea5dfaa0967c029b7b5f46fda74a4a6d3790"
+    }
+  ],
+  "local_adaptation_reason": {
+    "tracker/nn_com/nn_com.mak": "一致容量宏/独立档目录、头依赖、只读golden staging运行目录",
+    "tracker/nn_com/verify/run_check.sh": "pipefail和真实退出码检查，防止汇总字符串掩盖失败",
+    "tracker/nn_com/tools/test_onnx_pack.py": "本repo legacy pack，复用只读ONNX和外部golden",
+    "tracker/nn_com/tools/make_test_onnx.py": "外部只读golden参数"
+  },
+  "untouched_preexisting_untracked": [
+    {
+      "path": "tracker/c/docs/MEM_ANALYSIS.md",
+      "sha256": "af1cbaffd284a924a9ab4546ab43b56b0e7a782009dd43d8f14722cadf35c49f"
+    },
+    {
+      "path": "tracker/c/tools/mem_analysis.py",
+      "sha256": "e9b4803cb1a30075f0979f3507139589e305da027f5e01631d09de6fa34f5582"
+    }
+  ]
+}

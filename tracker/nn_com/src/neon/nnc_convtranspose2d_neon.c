@@ -4,7 +4,7 @@
 
 #if defined(__aarch64__)
 /*____________________ interface ______________________*/
-u8_t nnc_convtranspose2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+u8_t nnc_convtranspose2d_neon(Nnc_Workspace_t* ws, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                               const Nnc_ConvParam_t* p)
 {
     u32_t cin;
@@ -15,7 +15,7 @@ u8_t nnc_convtranspose2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor
     u32_t kw;
     f32_t* wt;
 
-    if ((ctx == NULL) || (in == NULL) || (out == NULL) || (p == NULL))
+    if ((ws == NULL) || (in == NULL) || (out == NULL) || (p == NULL))
     {
         return FALSE;
     }
@@ -49,7 +49,7 @@ u8_t nnc_convtranspose2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor
         return FALSE;
     }
     npix = in->h * in->w;
-    wt = ctx->im2col;
+    wt = ws->im2col;
 
     for (kh = 0u; kh < k; kh++)
     {
@@ -76,11 +76,11 @@ u8_t nnc_convtranspose2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor
                     cn = NNC_IM2COL_COLS;
                 }
                 // B = in->data 的列块: 行跨度是原图列数 npix
-                nnc_gemm_neon_s(wt, &in->data[p0], ctx->convOut, cout, cn, cin, npix);
+                nnc_gemm_neon_s(wt, &in->data[p0], ws->convOut, cout, cn, cin, npix);
                 for (o = 0u; o < cout; o++)
                 {
                     f32_t bias = p->b[o];
-                    const f32_t* srcRow = &ctx->convOut[o * cn];
+                    const f32_t* srcRow = &ws->convOut[o * cn];
                     u32_t ph = p0 / in->w;
                     u32_t pw = p0 % in->w;
                     u32_t j;

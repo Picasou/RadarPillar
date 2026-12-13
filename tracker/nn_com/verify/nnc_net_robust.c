@@ -74,26 +74,26 @@ static u32_t rb_pillarize(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         return 1u;
     }
     // 空输入: num=0, 返回 TRUE, pillarNum=0
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     num = 12345u;
     ok = (nnc_pillarize(ctx, one, 0u, rbPillar, &num) != FALSE) && (num == 0u);
     RB_CASE("pillarize_empty", ok, "0 点返回 TRUE, pillarNum=0");
     // NULL 点云 + num=0: 仍应 FALSE (pts 为 NULL 属非法指针)
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     RB_CASE("pillarize_null", nnc_pillarize(ctx, NULL, 4u, rbPillar, &num) == FALSE,
             "pts=NULL 且 num>0 返回 FALSE");
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     RB_CASE("pillarize_null_out", nnc_pillarize(ctx, one, 1u, NULL, &num) == FALSE,
             "pillars=NULL 返回 FALSE");
     // 单点
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     num = 0u;
     ok = (nnc_pillarize(ctx, one, 1u, rbPillar, &num) != FALSE) && (num == 1u) &&
          (rbPillar[0].n == 1u) && (rbPillar[0].x == 10) && (rbPillar[0].y == 46);
     RB_CASE("pillarize_one", ok, "单点成 1 柱, 坐标 (10,46)");
     // 边界 8 点: 3 个在范围内 — 两个下界点 (含) 与右上角内点; 上界 x/y/z 三点 (不含)、NaN、inf 被排除.
     // NaN/inf 必须被排除: 曾因"越界则排除"的否定式判断漏过, (s32_t)NaN 在 A53 上为 0 被收进 (0,0) 柱
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     num = 0u;
     ok = (nnc_pillarize(ctx, &edge[0][0], 8u, rbPillar, &num) != FALSE) && (num == 3u) &&
          (rbPillar[0].x == 0) && (rbPillar[0].y == 0) && (rbPillar[1].x == 199) &&
@@ -105,7 +105,7 @@ static u32_t rb_pillarize(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         u8_t r1;
         u8_t r2;
 
-        nnc_init(ctx);
+        nnc_init_std(ctx);
         r1 = nnc_pillarize(ctx, &edge[0][0], 8u, rbPillar, &num);
         {
             Nnc_Pillar_t save[2];
@@ -118,7 +118,7 @@ static u32_t rb_pillarize(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         RB_CASE("pillarize_rerun", ok, "连跑两次结果逐位相同");
     }
     // 点数超上限 (u16 索引): num > 65536 返回 FALSE
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     RB_CASE("pillarize_too_many", nnc_pillarize(ctx, one, 65537u, rbPillar, &num) == FALSE,
             "num > 65536 返回 FALSE");
     // 柱数超上限: 3300 个独占格的点, 结果被截到 NNC_MAX_PILLARS 且返回 TRUE
@@ -135,7 +135,7 @@ static u32_t rb_pillarize(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
             pts[i * 6u + 4u] = 0.f;
             pts[i * 6u + 5u] = 0.f;
         }
-        nnc_init(ctx);
+        nnc_init_std(ctx);
         num = 0u;
         ok = (pts != NULL) && (nnc_pillarize(ctx, pts, 3300u, ctx->pillar, &num) != FALSE) &&
              (num == NNC_MAX_PILLARS);

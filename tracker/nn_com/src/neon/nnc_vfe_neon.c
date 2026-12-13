@@ -7,21 +7,22 @@
 #include <arm_neon.h>
 
 /*____________________ interface ______________________*/
-u8_t nnc_vfe_neon(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
-                  const Nnc_VfeParam_t* p, f32_t* out)
+u8_t nnc_vfe_neon(Nnc_Workspace_t* ws, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
+                  const Nnc_VfeParam_t* p, const Nnc_Geo_t* geo, f32_t* out)
 {
     u32_t C;
     u32_t IN;
     u32_t T;
     u32_t m;
 
-    if ((ctx == NULL) || (pts == NULL) || (pillars == NULL) || (p == NULL) || (out == NULL))
+    if ((ws == NULL) || (pts == NULL) || (pillars == NULL) || (p == NULL) || (geo == NULL) ||
+        (out == NULL) || !nnc_geo_valid(geo))
     {
         return FALSE;
     }
     C = p->cout;
     IN = p->cin;
-    T = NNC_MAX_PTS_PILLAR;
+    T = geo->maxPts;
     if ((C == 0u) || (C > NNC_VFE_OUT) || (IN != NNC_VFE_IN))
     {
         return FALSE;
@@ -37,7 +38,7 @@ u8_t nnc_vfe_neon(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars,
 
             for (k = 0u; k < IN; k++)
             {
-                ctx->vfeWt[k * C + o] = wrow[k];
+                ws->vfeWt[k * C + o] = wrow[k];
             }
         }
     }
@@ -74,15 +75,15 @@ u8_t nnc_vfe_neon(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars,
             my /= (f32_t)n;
             mz /= (f32_t)n;
         }
-        cx = (f32_t)pl->x * NNC_VOXEL_X + NNC_CENTER_OFF_X;
-        cy = (f32_t)pl->y * NNC_VOXEL_Y + NNC_CENTER_OFF_Y;
-        cz = NNC_CENTER_OFF_Z;
+        cx = (f32_t)pl->x * geo->voxel[0] + geo->centerOff[0];
+        cy = (f32_t)pl->y * geo->voxel[1] + geo->centerOff[1];
+        cz = geo->centerOff[2];
 
         // 只构造 n 个实点行; pad 行线性层输出恒 0, 由 max 初值等价覆盖
         for (i = 0u; i < n; i++)
         {
             const f32_t* p6 = &pts[(u32_t)pl->idx[i] * 6u];
-            f32_t* feat = &ctx->vfeFeat[i * IN];
+            f32_t* feat = &ws->vfeFeat[i * IN];
 
             feat[0] = p6[0];
             feat[1] = p6[1];
@@ -99,7 +100,7 @@ u8_t nnc_vfe_neon(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars,
         }
         if (n > 0u)
         {
-            nnc_gemm_neon_s(ctx->vfeFeat, ctx->vfeWt, ctx->vfeOut, n, C, IN, C);
+            nnc_gemm_neon_s(ws->vfeFeat, ws->vfeWt, ws->vfeOut, n, C, IN, C);
         }
 
         if ((C == NNC_VFE_OUT) && ((NNC_VFE_OUT % 8u) == 0u))
@@ -115,7 +116,7 @@ u8_t nnc_vfe_neon(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars,
                 vm.val[1] = vdupq_n_f32(init);
                 for (i = 0u; i < n; i++)
                 {
-                    float32x4x2_t v = vld1q_f32_x2(&ctx->vfeOut[i * C + c0]);
+                    float32x4x2_t v = vld1q_f32_x2(&ws->vfeOut[i * C + c0]);
 
                     vm.val[0] = vmaxq_f32(vm.val[0], v.val[0]);
                     vm.val[1] = vmaxq_f32(vm.val[1], v.val[1]);
@@ -141,7 +142,7 @@ u8_t nnc_vfe_neon(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars,
 
                 for (i = 0u; i < n; i++)
                 {
-                    f32_t vv = ctx->vfeOut[i * C + c];
+                    f32_t vv = ws->vfeOut[i * C + c];
 
                     if (vv > v)
                     {

@@ -3,7 +3,7 @@
 // convtranspose2d: k == s 时每个输入像素扩成 k×k 块, 先 1×1 GEMM 再按块写
 
 /*____________________ interface ______________________*/
-u8_t nnc_convtranspose2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+u8_t nnc_convtranspose2d_ref(Nnc_Workspace_t* ws, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                              const Nnc_ConvParam_t* p)
 {
     u32_t cin;
@@ -15,7 +15,7 @@ u8_t nnc_convtranspose2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_
     u32_t kh;
     u32_t kw;
 
-    (void)ctx;
+    (void)ws;
     if ((in == NULL) || (out == NULL) || (p == NULL))
     {
         return FALSE;
@@ -76,12 +76,12 @@ u8_t nnc_convtranspose2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_
     return TRUE;
 }
 
-u8_t nnc_convtranspose2d(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+u8_t nnc_convtranspose2d(Nnc_Workspace_t* ws, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                          const Nnc_ConvParam_t* p)
 {
 #if defined(NNC_USE_NEON)
-    return nnc_convtranspose2d_neon(ctx, in, out, p);
+    return nnc_convtranspose2d_neon(ws, in, out, p);
 #else
-    return nnc_convtranspose2d_ref(ctx, in, out, p);
+    return nnc_convtranspose2d_ref(ws, in, out, p);
 #endif
 }

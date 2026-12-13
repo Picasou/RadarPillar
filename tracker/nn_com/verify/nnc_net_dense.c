@@ -16,7 +16,34 @@ typedef struct
 } Nnc_FrameFiles_t;
 
 /*____________________ function _____________________*/
-// 读一帧的 4 个文件; 任一缺失返回 FALSE
+// 一帧的 4 个用例文件是否齐全; 齐全返回 FALSE, 否则把首个缺失路径写进 missing
+static u8_t net_frame_files_missing(const char* root, const char* frame, char* missing, size_t cap)
+{
+    static const char* suffix[4] = {".meta", ".pts.bin", ".ref.bin", ".det.bin"};
+    u32_t j;
+
+    for (j = 0u; j < 4u; j++)
+    {
+        char path[512];
+
+        snprintf(path, sizeof(path), "%s/net/frame_%s%s", root, frame, suffix[j]);
+        if (net_files_missing(1, path) != FALSE)
+        {
+            snprintf(missing, cap, "%s", path);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void net_unload_frame(Nnc_FrameFiles_t* ff)
+{
+    net_free_file(&ff->pts);
+    net_free_file(&ff->ref);
+    net_free_file(&ff->det);
+}
+
+// 读一帧的 4 个文件; 任一缺失或内容不够声明大小返回 FALSE (失败时各字段为 NULL/已释放, 调用方再 unload 也安全)
 static u8_t net_load_frame(const char* root, const char* frame, Nnc_FrameFiles_t* ff)
 {
     char path[512];
@@ -45,14 +72,30 @@ static u8_t net_load_frame(const char* root, const char* frame, Nnc_FrameFiles_t
         net_free_file(&ff->ref);
         return FALSE;
     }
-    return TRUE;
-}
+    // 内容校验: ref 须覆盖节点表里最远一个节点的末尾, 否则 net_run_segments 按 off+size 比较会读越界
+    // (0 字节或截断的 golden); pts 须是单点 24 字节的整数倍; det 至少含 4 字节的框数
+    {
+        size_t need = 0u;
+        u32_t j;
 
-static void net_unload_frame(Nnc_FrameFiles_t* ff)
-{
-    net_free_file(&ff->pts);
-    net_free_file(&ff->ref);
-    net_free_file(&ff->det);
+        for (j = 0u; j < ff->fm.nNodes; j++)
+        {
+            const Nnc_RefNode_t* nd = &ff->fm.node[j];
+            size_t end = nd->off + (((size_t)nd->c * nd->h) * nd->w);
+
+            if (end > need)
+            {
+                need = end;
+            }
+        }
+        if ((need == 0u) || (ff->ref.bytes < (need * 4u)) || ((ff->pts.bytes % 24u) != 0u) ||
+            (ff->det.bytes < 4u))
+        {
+            net_unload_frame(ff);
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 // 把点云文件内容绑到 buf 0
@@ -132,7 +175,7 @@ static u8_t net_one_frame(Nnc_Ctx_t* ctx, const Nnc_Meta_t* wm, const f32_t* wda
         res->nodeMaxAbs[0] = -3.0;   // 帧文件缺失
         return FALSE;
     }
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     if ((net_alloc_bufs(ctx) == FALSE) || (net_load_params(ctx, wm, wdata, wn) == FALSE) ||
         (net_build_ops(ctx, wm, wdata, wn, plan) == FALSE))
     {
@@ -191,7 +234,7 @@ static u8_t net_whole_run_raw(Nnc_Ctx_t* ctx, const Nnc_Meta_t* wm, const f32_t*
     {
         return FALSE;
     }
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     if ((net_alloc_bufs(ctx) == FALSE) || (net_load_params(ctx, wm, wdata, wn) == FALSE) ||
         (net_build_ops(ctx, wm, wdata, wn, &plan) == FALSE))
     {
@@ -218,7 +261,7 @@ static u8_t net_whole_once(Nnc_Ctx_t* ctx, const Nnc_Meta_t* wm, const f32_t* wd
     {
         return FALSE;
     }
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     if ((net_alloc_bufs(ctx) == TRUE) && (net_load_params(ctx, wm, wdata, wn) == TRUE) &&
         (net_build_ops(ctx, wm, wdata, wn, &plan) == TRUE))
     {
@@ -260,6 +303,7 @@ static u32_t net_all_frames(Nnc_Ctx_t* ctx, const Nnc_Meta_t* wm, const f32_t* w
     {
         char frame[64];
         char split[32];
+        char missing[512];
         long nPts = 0;
         long nPil = 0;
         Nnc_FrameResult_t res;
@@ -279,6 +323,12 @@ static u32_t net_all_frames(Nnc_Ctx_t* ctx, const Nnc_Meta_t* wm, const f32_t* w
             break;
         }
         nRun++;
+        // 读取前先查存在性: 帧文件缺失记 SKIP 并继续后续帧 (新工作树未硬链接 golden 时不再误判 FAIL)
+        if (net_frame_files_missing("golden", frame, missing, sizeof(missing)) != FALSE)
+        {
+            net_skip(sum, "net", frame, "golden 缺失: %s", missing);
+            continue;
+        }
         // 柱数超过 attention 的行上限 (NNC_ATTN_MAX_M): 库应优雅拒绝 (Fault, 不越界写),
         // 这是容量边界用例, 不做数值对拍
         if ((unsigned long)nPil > (unsigned long)NNC_ATTN_MAX_M)
@@ -325,6 +375,7 @@ static u32_t net_all_frames(Nnc_Ctx_t* ctx, const Nnc_Meta_t* wm, const f32_t* w
         }
         if (ok != FALSE)
         {
+            sum->cases++;   // net 节逐帧自定格式输出, 不走 net_line, 须自行累加用例数使汇总自洽
             sum->pass++;
             fprintf(sum->rep, "net %-26s PASS pillar=%u/%ld det=%u/%u logits_max %.3e logits_mean %.3e det_max %.3e whole_diff %.3e\n",
                     frame, res.pillarNum, nPil, res.gotDets, refDets, res.logitsMaxAbs,
@@ -337,6 +388,7 @@ static u32_t net_all_frames(Nnc_Ctx_t* ctx, const Nnc_Meta_t* wm, const f32_t* w
         else
         {
             nFail++;
+            sum->cases++;
             sum->fail++;
             fprintf(sum->rep, "net %-26s FAIL pillar=%u/%ld det=%u/%u logits_max %.3e whole_diff %.3e\n",
                     frame, res.pillarNum, nPil, res.gotDets, refDets, res.logitsMaxAbs, diffMax);
@@ -355,11 +407,20 @@ u32_t net_test_dense(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum, u32_t maxFrames)
     Nnc_File_t wf;
     Nnc_Meta_t wm;
     u32_t nFail;
+    char missing[512];
 
+    // 读取前先查存在性: 权重包缺失记 SKIP 并直接返回 (逐帧用例不再逐个报 SKIP)
+    if (net_files_missing(2, "golden/net/weights.bin", "golden/net/weights.meta") != FALSE)
+    {
+        snprintf(missing, sizeof(missing), "%s", "golden/net/weights.{bin,meta}");
+        net_skip(sum, "net", "weights", "golden 缺失: %s", missing);
+        net_skip(sum, "net", "frames", "权重包缺失, 整网各帧未执行 (见 verify/cases_net.txt)");
+        return 0u;
+    }
     if ((net_read_file("golden/net/weights.bin", &wf) == FALSE) ||
         (net_meta_load("golden/net/weights.meta", &wm) == FALSE) || ((wf.bytes % 4u) != 0u))
     {
-        net_line(sum, "net", "weights", 0, "权重包缺失");
+        net_line(sum, "net", "weights", 0, "权重包读取失败 (文件在但内容不符)");
         return 1u;
     }
     nFail = net_all_frames(ctx, &wm, (const f32_t*)wf.data, wf.bytes / 4u, sum, maxFrames);

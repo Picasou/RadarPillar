@@ -49,6 +49,36 @@ static u8_t cfgParseLine(Trk_Cfg_t* c, const char* key, char* val)
     {
         snprintf(c->modelPath, TRK_PATH_MAX, "%s", val);
     }
+    else if (strcmp(key, "model.branches") == 0)
+    {
+        // 逗号分隔的分支包目录名; 相对名相对 model.dir, 绝对路径原样使用
+        char* save = NULL;
+        char* tok = strtok_r(val, ",", &save);
+        u32_t n = 0u;
+
+        while ((tok != NULL) && (n < TRK_CFG_MAX_BRANCH))
+        {
+            while ((*tok == ' ') || (*tok == '\t'))
+            {
+                tok++;
+            }
+            if (*tok == '\0')
+            {
+                break;
+            }
+            if ((tok[0] == '/') || (strstr(tok, ":/") != NULL))
+            {
+                snprintf(c->branchDir[n], TRK_PATH_MAX, "%s", tok);
+            }
+            else
+            {
+                snprintf(c->branchDir[n], TRK_PATH_MAX, "%s/%s", c->modelDir, tok);
+            }
+            n++;
+            tok = strtok_r(NULL, ",", &save);
+        }
+        c->branchNum = (u8_t)n;
+    }
     else if (strcmp(key, "inference.score_thres") == 0)
     {
         c->scoreThres = (f32_t)strtod(val, NULL);

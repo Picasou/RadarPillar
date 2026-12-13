@@ -7,9 +7,11 @@ extern "C"
 #endif
 
 // 模型常量 —— 与 msrv2_pp64_ch2d_veltrunk.yaml (单支 200x80) 同源, 修改须同步
+// 注意: 以下 PCR/VOXEL/GRID/SPATIAL 与 maxPts 只是**编译期默认几何**; 运行期以 Nnc_Ctx_t.geo
+// 为准 (pack 的 pillar 行可覆盖为各支网格), 单支旧包不覆盖时落回这里的默认值.
 
 /*____________________ macros _________________________*/
-/* 点云范围与柱网格 */
+/* 点云范围与柱网格 (默认几何) */
 #define NNC_PCR_MIN_X           (0.f)
 #define NNC_PCR_MAX_X           (200.f)
 #define NNC_PCR_MIN_Y           (-20.f)
@@ -22,6 +24,16 @@ extern "C"
 #define NNC_GRID_X              (200u)
 #define NNC_GRID_Y              (80u)
 #define NNC_MAX_PTS_PILLAR      (16u)
+// 编译期几何上限: geo 参数化后各支网格可不同. 各支 (gridX = x 向格 = scatter W, gridY = y 向格 = scatter H):
+//   单支 200x80, near 120x40 (W40,H120), middle 160x56 (W160,H56), far 64x24 (W64,H24).
+// 单元格数静态容量 = max(各支 gridX*gridY) = 200*80 = 16000, 见 NNC_MAX_CELLS.
+#define NNC_MAX_CELLS           (NNC_GRID_Y * NNC_GRID_X)
+#define NNC_MAX_GRID_X          (NNC_GRID_X)     // 200: 单支 W
+#define NNC_MAX_GRID_Y          (120u)           // near H=120 为各支最大 y 向格数
+#define NNC_MAX_PILLARS_DEFAULT (3096u)
+/* 默认几何宏 (单支旧包兼容): 与 <支的 grid> 对齐 */
+#define NNC_SPATIAL_H_DEFAULT   (NNC_GRID_Y)
+#define NNC_SPATIAL_W_DEFAULT   (NNC_GRID_X)
 
 #ifndef NNC_MAX_PILLARS
 #define NNC_MAX_PILLARS         (3096u)
@@ -45,13 +57,13 @@ extern "C"
                                  NNC_ATTN_D * NNC_ATTN_D + \
                                  2u * NNC_ATTN_D * NNC_ATTN_F)
 
-/* scatter 输出张量形状 */
+/* scatter 输出张量形状 (默认几何; 运行期取 Nnc_Ctx_t.geo 的 gridX/gridY) */
 #define NNC_SPATIAL_C           (32u)
-#define NNC_SPATIAL_H           (80u)
-#define NNC_SPATIAL_W           (200u)
+#define NNC_SPATIAL_H           (NNC_GRID_Y)
+#define NNC_SPATIAL_W           (NNC_GRID_X)
 
 /* 稀疏算子: 格映射工作区上限与空标记 */
-#define NNC_SPARSE_CELL_MAX     (NNC_GRID_Y * NNC_GRID_X)
+#define NNC_SPARSE_CELL_MAX     (NNC_MAX_CELLS)
 #define NNC_SPARSE_EMPTY        (0xFFFFu)
 /* 稀疏张量行数上限: pillarize 最多 NNC_MAX_PILLARS 行, stride-2 每行最多映射到 1 个输出格,
  * 且输出活跃格数不会超过输入格数, 故各稀疏层行数均 <= NNC_MAX_PILLARS */
@@ -82,15 +94,17 @@ extern "C"
 #define NNC_ELLIPSE_FALLBACK_R  (1.f)
 
 /* 工作区容量 */
+/* attention 行数上限: 目标数据集真实帧柱数最大 409, 取 512;
+ * 注意仍小于 NNC_MAX_PILLARS, 柱数超过时 attention 拒绝 (见 docs/API.md 容量限制) */
 #ifndef NNC_ATTN_MAX_M
-#define NNC_ATTN_MAX_M          (1024u)
+#define NNC_ATTN_MAX_M          (512u)
 #endif
 #define NNC_IM2COL_ROWS         (1u)
 #define NNC_IM2COL_COLS         (64u)
 #define NNC_IM2COL_CIN_MAX      (192u)
 #define NNC_IM2COL_K_MAX        (3u)
 #define NNC_CONV_COUT_MAX       (128u)
-#define NNC_NUM_BUF             (16u)
+#define NNC_NUM_BUF             (64u)
 #define NNC_MAX_OPS             (64u)
 #define NNC_MAX_CONV_PARAM      (64u)
 #define NNC_MAX_VFE_PARAM       (4u)
@@ -99,6 +113,9 @@ extern "C"
 #define NNC_MAX_ELL_PARAM       (4u)
 #define NNC_MAX_SPARSE_PARAM    (32u)
 #define NNC_BUF_NONE            (0xFFFFu)
+// 稀疏首层坐标来源哨兵: 坐标不是张量而由本帧 pillar 表生成 (行序 = pillar 首现序);
+// 取值 254 与 tracker pack 的 TRK_PACK_BUF_PILLAR 一致 (算子表 in[] 为 u8)
+#define NNC_BUF_PILLAR          (254u)
 
 /* 对齐: 进入 NEON 的缓冲一率 64 B */
 #define NNC_ALIGNED             __attribute__((aligned(64)))

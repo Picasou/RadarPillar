@@ -13,7 +13,7 @@ u32_t nnc_conv_out_size(u32_t in, u32_t k, u32_t s, u32_t pad)
 }
 
 /*____________________ interface ______________________*/
-u8_t nnc_conv2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+u8_t nnc_conv2d_ref(Nnc_Workspace_t* ws, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                     const Nnc_ConvParam_t* p)
 {
     u32_t cin;
@@ -27,7 +27,7 @@ u8_t nnc_conv2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
     u32_t ho;
     u32_t wo0;
 
-    if ((ctx == NULL) || (in == NULL) || (out == NULL) || (p == NULL))
+    if ((ws == NULL) || (in == NULL) || (out == NULL) || (p == NULL))
     {
         return FALSE;
     }
@@ -99,7 +99,7 @@ u8_t nnc_conv2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                     for (kx = 0u; kx < k; kx++)
                     {
                         u32_t kk = (c * k + ky) * k + kx;
-                        f32_t* dst = &ctx->im2col[kk * cn];
+                        f32_t* dst = &ws->im2col[kk * cn];
                         s32_t iw0 = (s32_t)(wo0 * s + kx) - (s32_t)pad;
 
                         for (j = 0u; j < cn; j++)
@@ -118,7 +118,7 @@ u8_t nnc_conv2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                     }
                 }
             }
-            nnc_gemm_ref(p->w, ctx->im2col, ctx->convOut, cout, cn, kkMax);
+            nnc_gemm_ref(p->w, ws->im2col, ws->convOut, cout, cn, kkMax);
             // epilogue: bias + 可选 ReLU
             for (o = 0u; o < cout; o++)
             {
@@ -127,7 +127,7 @@ u8_t nnc_conv2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
 
                 for (j = 0u; j < cn; j++)
                 {
-                    f32_t y = ctx->convOut[o * cn + j] + bias;
+                    f32_t y = ws->convOut[o * cn + j] + bias;
 
                     if (p->relu != 0u)
                     {
@@ -141,12 +141,12 @@ u8_t nnc_conv2d_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
     return TRUE;
 }
 
-u8_t nnc_conv2d(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+u8_t nnc_conv2d(Nnc_Workspace_t* ws, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                 const Nnc_ConvParam_t* p)
 {
 #if defined(NNC_USE_NEON)
-    return nnc_conv2d_neon(ctx, in, out, p);
+    return nnc_conv2d_neon(ws, in, out, p);
 #else
-    return nnc_conv2d_ref(ctx, in, out, p);
+    return nnc_conv2d_ref(ws, in, out, p);
 #endif
 }

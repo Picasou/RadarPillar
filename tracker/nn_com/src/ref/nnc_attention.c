@@ -56,7 +56,7 @@ f32_t nnc_gelu(f32_t x)
 }
 
 /*____________________ interface ______________________*/
-u8_t nnc_attention_ref(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p)
+u8_t nnc_attention_ref(Nnc_Workspace_t* ws, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p)
 {
 #define NNC_KTILE (64u)
     u32_t D;
@@ -71,7 +71,7 @@ u8_t nnc_attention_ref(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam
     u32_t jt;
     u32_t je;
 
-    if ((ctx == NULL) || (feat == NULL) || (p == NULL))
+    if ((ws == NULL) || (feat == NULL) || (p == NULL))
     {
         return FALSE;
     }
@@ -89,10 +89,10 @@ u8_t nnc_attention_ref(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam
     {
         return TRUE;
     }
-    qkv = ctx->attnQkv;
-    kt = ctx->attnKt;
-    vp = ctx->attnVp;
-    row = ctx->attnRow;
+    qkv = ws->attnQkv;
+    kt = ws->attnKt;
+    vp = ws->attnVp;
+    row = ws->attnRow;
 
     // qkv 投影
     for (i = 0u; i < m; i++)
@@ -205,11 +205,11 @@ u8_t nnc_attention_ref(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam
 #undef NNC_KTILE
 }
 
-u8_t nnc_attention(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p)
+u8_t nnc_attention(Nnc_Workspace_t* ws, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p)
 {
 #if defined(NNC_USE_NEON)
-    return nnc_attention_neon(ctx, feat, m, p);
+    return nnc_attention_neon(ws, feat, m, p);
 #else
-    return nnc_attention_ref(ctx, feat, m, p);
+    return nnc_attention_ref(ws, feat, m, p);
 #endif
 }

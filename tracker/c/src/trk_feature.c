@@ -31,8 +31,8 @@ static u8_t featOne(const Trk_Det_t* d, f64_t ego, f64_t yr, const f32_t* pcr, f
                   (out[1] >= pcr[1]) && (out[1] <= pcr[4]));
 }
 
-// 整帧编码: 写 pts6 (num x 6) 与 roiMask (num); 返回 ROI 内点数
-u32_t Trk_FeatureBuild(const Trk_In_t* in, const f32_t* pcr, f32_t* pts6, u8_t* roiMask)
+// 整帧编码: 写 pts6 (num x 6) 与 roiMask (num, 超过 maxPts 的点截断); 返回 ROI 内点数
+u32_t Trk_FeatureBuild(const Trk_In_t* in, const f32_t* pcr, f32_t* pts6, u8_t* roiMask, u32_t maxPts)
 {
     f64_t ego = (f64_t)in->vdd.speedMps;
     f64_t yr = (ego > 0.5) ? (f64_t)in->vdd.yawRateRadps : 0.0;   // detector.run: ego<=0.5 时 yaw 置 0
@@ -40,6 +40,10 @@ u32_t Trk_FeatureBuild(const Trk_In_t* in, const f32_t* pcr, f32_t* pts6, u8_t* 
     u32_t i;
     u32_t nRoi = 0u;
 
+    if (n > maxPts)
+    {
+        n = maxPts;
+    }
     for (i = 0u; i < n; i++)
     {
         u8_t inRoi = featOne(&in->dets[i], ego, yr, pcr, &pts6[i * TRK_PTS_FEAT]);

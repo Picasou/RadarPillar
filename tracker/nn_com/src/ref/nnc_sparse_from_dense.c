@@ -3,8 +3,8 @@
 // sparse_from_dense: 稠密 (C,H,W) → 稀疏 (num,C), 活跃集按坐标表继承
 
 /*____________________ interface ______________________*/
-u8_t nnc_sparse_from_dense(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, const u16_t* coords,
-                           u32_t num, f32_t* out)
+u8_t nnc_sparse_from_dense_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, const u16_t* coords,
+                               u32_t num, f32_t* out)
 {
     u32_t plane;
     u32_t i;

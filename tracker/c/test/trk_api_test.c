@@ -1,8 +1,10 @@
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #include "trk_api.h"
 #include "trk_cfg.h"
+#include "nnc_cfg.h"
 
 // API 边界测试: 单核约束 / 后端白名单 / 空指针 / 未初始化调用
 // 用法: trk_api_test <modelPackDir>
@@ -65,6 +67,7 @@ int main(int argc, char** argv)
         Trk_Out_t out;
         Trk_In_t in;
 
+        memset(&out, 0, sizeof(out));
         check(Trk_Step(NULL, &out) == TRK_ERROR, "in=NULL 返回 ERROR");
         memset(&in, 0, sizeof(in));
         check(Trk_Step(&in, NULL) == TRK_ERROR, "out=NULL 返回 ERROR");
@@ -79,6 +82,26 @@ int main(int argc, char** argv)
             check(Trk_Step(&in, &out) == TRK_OK, "空帧返回 OK");
             check(out.objNum == 0u, "空帧无检测目标");
             check(out.trkNum == 0u, "空帧无航迹");
+            in.detNum = 1u;
+            check(Trk_Step(&in, &out) == TRK_ERROR, "有点数但空点指针必须 ERROR");
+            in.detNum = 0u;
+            // (NNC_ATTN_MAX_M + 1u) 个分离柱触发模型容量 Fault, 不能以零检测返回 OK
+            {
+                static Trk_Det_t points[(NNC_ATTN_MAX_M + 1u)];
+                u32_t k;
+                for (k = 0u; k < (NNC_ATTN_MAX_M + 1u); k++)
+                {
+                    double x = 10.25 + (double)(k % 100u);
+                    double y = -18.0 + (double)(k / 100u) * 3.0;
+                    points[k].range_cm = (s32_t)lround(sqrt(x*x + y*y) * 100.0);
+                    points[k].azimuth_cdeg = (s16_t)lround(atan2(y,x) * 18000.0 / 3.141592653589793);
+                }
+                in.dets = points;
+                in.detNum = (NNC_ATTN_MAX_M + 1u);
+                check(Trk_Step(&in, &out) == TRK_ERROR, "容量Fault传播为TRK_ERROR");
+                in.detNum = 1u;
+                check(Trk_Step(&in, &out) == TRK_OK, "Fault后下一帧恢复");
+            }
         }
     }
     {

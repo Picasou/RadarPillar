@@ -21,14 +21,14 @@ u8_t nnc_pillarize(Nnc_Ctx_t* ctx, const f32_t* pts, u32_t num,
                    Nnc_Pillar_t* pillars, u32_t* pillarNum);
 
 /* nnc_vfe: 12 维特征 → 折叠 Linear → ReLU → max(含 pad 行)
- * 输入   pts (N,6), pillars (M), p 指向折叠权重
+ * 输入   pts (N,6), pillars (M), p 指向折叠权重, geo 本上下文柱几何 (中心偏移取自 geo)
  * 输出   out (M,NNC_VFE_OUT)
  * 权重   p->w (cout,cin) 按行折叠, p->b (cout) 已含 BN
  * 约束   pad 行先乘零再进 Linear, 其原值为 0 → max 初值 n<16 取 0, n==16 取 -FLT_MAX
  * 精度   FP32, 先乘后加不融合, k 升序
  * 依据   golden/vfe/<case>.meta */
-u8_t nnc_vfe(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
-             const Nnc_VfeParam_t* p, f32_t* out);
+u8_t nnc_vfe(Nnc_Workspace_t* ws, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_t num,
+             const Nnc_VfeParam_t* p, const Nnc_Geo_t* geo, f32_t* out);
 
 /* nnc_attention: 单头自注意力 + FFN + LN, 原地
  * 输入   feat (M,NNC_ATTN_D), 原地覆写
@@ -37,7 +37,7 @@ u8_t nnc_vfe(Nnc_Ctx_t* ctx, const f32_t* pts, const Nnc_Pillar_t* pillars, u32_
  * 约束   M ≤ NNC_ATTN_MAX_M; 空输入直接返回 TRUE
  * 精度   FP32, 先乘后加不融合, k 升序; LN 用 double 累加
  * 依据   golden/attention/<case>.meta */
-u8_t nnc_attention(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p);
+u8_t nnc_attention(Nnc_Workspace_t* ws, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p);
 
 /* nnc_scatter: 柱 → (C,H,W), 清零后逐柱写
  * 输入   pillars (M), feat (M,C)
@@ -48,6 +48,15 @@ u8_t nnc_attention(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam_t* 
 u8_t nnc_scatter(Nnc_Ctx_t* ctx, const Nnc_Pillar_t* pillars, u32_t num,
                  const f32_t* feat, Nnc_Tensor_t* out);
 
+/* nnc_scatter_quant: Scatter 与 QuantizeLinear 融合, 填图时直接量化写 u8
+ * 输入   pillars (M), feat (M,C) f32
+ * 输出   out (C,H,W) u8; Q 参数取自 out 自身
+ * 约束   空格写 out->zeroPoint; 非有限值整层拒绝; 柱坐标须在网格内
+ * 精度   与"先写 f32 scatter、再逐元素 Q"逐位相同 (同一 nnc_quantize_f32)
+ * 依据   nnc_scatter + nnc_quantize 的组合语义 */
+u8_t nnc_scatter_quant(Nnc_Ctx_t* ctx, const Nnc_Pillar_t* pillars, u32_t num,
+                       const f32_t* feat, Nnc_Tensor_t* out);
+
 /* nnc_conv2d: 2D 卷积, BN-ReLU 已折叠
  * 输入   pIn   (Cin,H,W) 通道优先
  * 输出   pOut  (Cout,Hout,Wout), Hout=(H+2*(prepad+pad)-Kh)/s+1
@@ -55,7 +64,7 @@ u8_t nnc_scatter(Nnc_Ctx_t* ctx, const Nnc_Pillar_t* pillars, u32_t num,
  * 约束   K=1 或 3; s=1 或 2; (s=2,K=3) 时 prepad=1,pad=0; (s=1,K=3) 时 prepad=0,pad=1
  * 精度   FP32, 先乘后加不融合, k 升序(通道外, 核内行优先)
  * 依据   golden/conv2d/<case>.meta */
-u8_t nnc_conv2d(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+u8_t nnc_conv2d(Nnc_Workspace_t* ws, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                 const Nnc_ConvParam_t* p);
 
 /* nnc_convtranspose2d: 2D 转置卷积, BN-ReLU 已折叠
@@ -65,7 +74,7 @@ u8_t nnc_conv2d(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
  * 约束   k == s 且为 2 或 4; 块间不重叠; prepad/pad 忽略
  * 精度   FP32, 先乘后加不融合, cin 升序
  * 依据   golden/convtranspose2d/<case>.meta */
-u8_t nnc_convtranspose2d(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+u8_t nnc_convtranspose2d(Nnc_Workspace_t* ws, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                          const Nnc_ConvParam_t* p);
 
 /* nnc_concat: 通道拼接
@@ -152,6 +161,30 @@ u8_t nnc_sparse_to_dense(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u
  * 依据   golden/sparse_from_dense/<case>.meta */
 u8_t nnc_sparse_from_dense(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, const u16_t* coords,
                            u32_t num, f32_t* out);
+
+/* nnc_quantize: f32 → u8 逐元素仿射量化, RNE, 饱和
+ * 输入   in (C,H,W) f32
+ * 输出   out (C,H,W) u8, real = out->scale * (q - out->zeroPoint)
+ * 约束   Q 参数取自 out 自身; 非有限激活整层拒绝, 不默认为 0
+ * 精度   整数逐位
+ * 依据   quant_ref.quantize_f32 */
+u8_t nnc_quantize(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out);
+
+/* nnc_dequantize: u8 → f32 逐元素反量化
+ * 输入   in (C,H,W) u8, Q 参数取自 in 自身
+ * 输出   out (C,H,W) f32 = in->scale * (q - in->zeroPoint)
+ * 精度   整数中心化后单次 f32 乘
+ * 依据   quant_ref.dequantize_u8 */
+u8_t nnc_dequantize(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out);
+
+/* nnc_concat_quant: 量化通道拼接, 各输入对齐到输出 scale
+ * 输入   in[0..num) 各 (Ci,H,W) u8, H/W 须一致
+ * 输出   out (sum Ci,H,W) u8
+ * 约束   mult[n]/shift[n] 为离线定点参数, 板端不重算比例; 同 Q 参数走字节拷贝
+ * 精度   整数逐位, 每元素仅一次 RNE requant
+ * 依据   quant_ref.run_integer_graph 的 concat 分支 */
+u8_t nnc_concat_quant(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* const* in, u32_t num, Nnc_Tensor_t* out,
+                      const s32_t* mult, const u32_t* shift);
 
 #ifdef __cplusplus
 }

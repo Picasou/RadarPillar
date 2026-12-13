@@ -7,7 +7,7 @@
 #include <math.h>
 
 /*____________________ interface ______________________*/
-u8_t nnc_attention_neon(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p)
+u8_t nnc_attention_neon(Nnc_Workspace_t* ws, f32_t* feat, u32_t m, const Nnc_AttnParam_t* p)
 {
     u32_t D;
     u32_t F;
@@ -24,7 +24,7 @@ u8_t nnc_attention_neon(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnPara
     u32_t j;
     u32_t c;
 
-    if ((ctx == NULL) || (feat == NULL) || (p == NULL))
+    if ((ws == NULL) || (feat == NULL) || (p == NULL))
     {
         return FALSE;
     }
@@ -42,15 +42,15 @@ u8_t nnc_attention_neon(Nnc_Ctx_t* ctx, f32_t* feat, u32_t m, const Nnc_AttnPara
     {
         return TRUE;
     }
-    qkvT = ctx->attnWt;
+    qkvT = ws->attnWt;
     outT = qkvT + (3u * D * D);
     ff1T = outT + (D * D);
     ff2T = ff1T + (D * F);
-    qkv = ctx->attnQkv;
-    kt = ctx->attnKt;
-    vp = ctx->attnVp;
-    row = ctx->attnRow;
-    aout = ctx->im2col;  // 借用: m×D 注意力向量, 之后作 x1
+    qkv = ws->attnQkv;
+    kt = ws->attnKt;
+    vp = ws->attnVp;
+    row = ws->attnRow;
+    aout = ws->attnAux;  // 借用: m×D 注意力向量, 之后作 x1
 
     // 线性层权重转 k 主序 (out,in) -> (in,out), 每帧一次
     for (i = 0u; i < (3u * D); i++)

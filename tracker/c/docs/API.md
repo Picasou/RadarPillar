@@ -1,7 +1,7 @@
 # tracker C API
 
-> 单核端到端跟踪库。回放点云 → 特征 → `nn_com` 整网推理 → 跟踪（filter / match / update / manage）→ 0201 航迹。
-> 对外头 `inc/trk_api.h`，全部符号 `Trk_` 前缀，C99，无动态内存依赖（初始化期 `malloc`，帧内零分配）。
+> 1..4 核端到端跟踪库。回放点云 → 特征 → `nn_com` 模型 logits → 显式检测后处理 → 跟踪 → 0201 航迹。
+> 对外头 `inc/trk_api.h`，全部符号 `Trk_` 前缀，C99；应用初始化与首次多核执行分配内存，后续帧复用。`nn_com` 库内无动态内存引用。
 
 ## 1. 生命周期
 
@@ -25,13 +25,13 @@ Trk_Deinit();
 
 | 函数 | 说明 |
 |---|---|
-| `Trk_Init(cfg)` | 读 cfg + 模型包，建 nn_com 上下文；`coreNum != 1` / 非 `native` 后端 / 非 KF 滤波 → 拒绝返回 `FALSE` |
+| `Trk_Init(cfg)` | 读 cfg + 模型包，建 nn_com 上下文；`coreNum` 不在 1..4 / 非 `native` 后端 / 非 KF 滤波 → 拒绝返回 `FALSE` |
 | `Trk_Step(in, out)` | 单帧；`in->dets` 指向 `Trk_Det_t[detNum]`，`out->objs/trks` 缓冲由调用方提供且**不会被清空** |
 | `Trk_GetTiming(out)` | 最近一帧的 load / preprocess / inference / tracker / total（ms） |
 | `Trk_Deinit()` | 释放模型与工作区；重复调用安全 |
 | `Trk_Version()` | 版本串 |
 
-`Trk_Status_t`：`TRK_OK` 正常；`TRK_NO_FRAME` 当前帧无有效输入；`TRK_END` 序列结束；`TRK_ERROR` 运行错误（未初始化、`coreNum` 非法、推理持续失败）。
+`Trk_Status_t`：`TRK_OK` 正常；`TRK_NO_FRAME` 当前帧无有效输入；`TRK_END` 序列结束；`TRK_ERROR` 运行错误（未初始化、输入指针不符、模型/容量 Fault）。单帧推理失败立即返回错误，不更新该帧航迹；下一帧重置模型状态，可恢复。零检测与错误严格区分。
 
 ## 2. 输入输出契约
 
@@ -59,15 +59,19 @@ type markov、速度量测链）不在结构体内，取值在 `src/trk_api.c::a
 | `weights.bin` | BN 已折叠的权重与 bias，单个 f32 数组，文件长度 64 B 对齐 |
 | `meta_flat.txt` | `weights_bytes / weights_f32 / weights_sha256`；网格与解码标量 `grid voxel pcr vfe_* attn_* dec_* ell_*` |
 
-加载时校验：段不越界、每段长度与层形状相符、`grid` 与 `nn_com` 编译期常量一致、解码参数齐全。
-段顺序即 31 op 执行序：前 14 段固定为 `vfe_w, vfe_b, attn×12`，conv 类层用 `wSeg/bSeg` 引用后续段。
+上述为旧模型包的兼容格式。新完整模型包由 `tracker/nn_com/tools/onnx_to_pack.py` 生成，
+支持 `slayer/vfe/attn/pillar/tensor/shape/cinit/input/output`，30 op 止于 logits。
+严格校验版本、重复/未知/缺失描述、dtype、权重 SHA256/段范围与长度、参数引用、静态拓扑与容量、几何和全部后处理阈值。
+扩展格式按段引用绑定参数，不硬编码前 14 段；只有明确 legacy 分支保留旧布局约定。
+详细格式、运行边界、双容量构建和复跑命令见 [MODEL_PACK.md](MODEL_PACK.md)。
 
 ## 5. 流水线（单帧，单核顺序）
 
 ```
 Trk_FeatureBuild    Trk_Det_t[] → pts6 (N,6) = [x,y,z,dop_x_gnd,dop_y_gnd,rcs]   对齐 build_msr_features
       │             ROI 内无点 → 跳过推理（同 detector.run 的 in_roi 判定）
-Trk_ModelRun        nn_com nnc_net_run：pillarize→vfe→attention→scatter→24 conv→2 concat→ellipse NMS
+Trk_ModelRun        模型图：pillarize→vfe→attention→scatter→24 conv→2 concat→logits
+Trk_PostprocessRun  trk_postprocess.c：绑定包阈值，调用 nnc_decode_nms_ellipse 一次（legacy尾部已执行则不重复）
 apiDetsToObjs       score ≥ cfg.scoreThres；heading = atan2(vy,vx)；type = 1
 Trk_FilterPredict   ego 补偿 → CV 外推 → P = FPFᵀ + Q
 Trk_MatchRun        欧氏代价表 → 唯一边直接配对 → 冲突子图 KM
@@ -87,6 +91,6 @@ cd tracker/c
 make ARCH=x86_64                    # build/x86_64/{libtrk.a, trk_replay, trk_contract_test, trk_api_test}
 make ARCH=aarch64                   # Xilinx GCC 12.2 交叉构建
 make contract                       # ABI 契约：24 B / 64 B + 全部字段偏移
-make apitest                        # 单核约束 / 后端白名单 / 空指针（aarch64 经 qemu）
+make apitest                        # 核数 / 后端 / 空指针 / 容量Fault传播与恢复（aarch64 经 qemu）
 make run SEQ=<序列目录>              # 回放落 0200/0201.<suffix>.bin，打印分段计时
 ```

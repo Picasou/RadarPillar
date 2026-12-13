@@ -14,10 +14,11 @@ static Trk_ObjS_t gObjs[TRK_MAX_OBJS];
 static Nnc_Det_t gDets[NNC_MAX_DETS];
 static Trk_Timing_t gTiming;
 static u8_t gInited;
-static f32_t* gPts6;        // 前端点云 (N,6)
-static u8_t* gRoi;
+static u8_t* gRoi;          // ROI 掩码 (与模型输入同容量, Init 时分配)
+static Nnc_Tensor_t gIn;    // 模型输入区直通视图 (Trk_Init 时取, 每帧按实际点数设 h)
 
-#define TRK_MAX_PTS (65536u)   // 柱内点索引 u16 上限
+// 输入容量与包一致: 模型包 input tensor cap (h) 的点数上限; 一帧超过即截断
+#define TRK_MAX_PTS (1024u)
 
 // 参数填充: Trk_Cfg_t 提供的项从 cfg 读; 滤波/管理细节与 tracker/python/cfg/cfg.yaml 对齐
 static void apiFillParam(const Trk_Cfg_t* cfg)
@@ -161,19 +162,54 @@ u8_t Trk_Init(const Trk_Cfg_t* cfg)
     }
     gTrkLogEnable = gCfg.logEnable;
     apiFillParam(&gCfg);
-    if (gPts6 == NULL)
+    // 多支 (model.branches) 顺序加载; 否则单支 model.dir
+    if (gCfg.branchNum > 0u)
     {
-        gPts6 = (f32_t*)malloc(sizeof(f32_t) * TRK_PTS_FEAT * TRK_MAX_PTS);
-        gRoi = (u8_t*)malloc(TRK_MAX_PTS);
-        if ((gPts6 == NULL) || (gRoi == NULL))
+        if (Trk_ModelOpenBranches((const char* const*)gCfg.branchDir, gCfg.branchNum, &gCfg) == FALSE)
         {
             Trk_Deinit();
             return FALSE;
         }
     }
-    if (Trk_ModelOpen(gCfg.modelDir, &gCfg) == FALSE)
+    else if (Trk_ModelOpen(gCfg.modelDir, &gCfg) == FALSE)
     {
+        Trk_Deinit();
         return FALSE;
+    }
+    // 点云零拷贝: 特征层直写输入区 (分支同几何, 写首支输入区); 多支推理时各支 mdlExec 内部复制
+    if (Trk_ModelInputBuf(&gIn) == FALSE)
+    {
+        Trk_Deinit();
+        return FALSE;
+    }
+    if (gRoi == NULL)
+    {
+        gRoi = (u8_t*)malloc(TRK_MAX_PTS);
+        if (gRoi == NULL)
+        {
+            Trk_Deinit();
+            return FALSE;
+        }
+    }
+    // 通用图入口可测试子图; tracker 公共 API 只接点云完整检测模型 (全部支须以 pillarize 起始)
+    if ((Trk_ModelContext() == NULL) ||
+        (Trk_ModelContext()->ops[0].op != NNC_OP_PILLARIZE))
+    {
+        Trk_Deinit();
+        return FALSE;
+    }
+    if (gCfg.branchNum > 0u)
+    {
+        u32_t bi;
+        for (bi = 0u; bi < Trk_ModelBranchCount(); bi++)
+        {
+            const Nnc_Ctx_t* bc = Trk_ModelBranchContext(bi);
+            if ((bc == NULL) || (bc->ops[0].op != NNC_OP_PILLARIZE))
+            {
+                Trk_Deinit();
+                return FALSE;
+            }
+        }
     }
     memset(gTrks, 0, sizeof(gTrks));
     gNTrk = 0u;
@@ -211,7 +247,7 @@ Trk_Status_t Trk_Step(const Trk_In_t* in, Trk_Out_t* out)
     {
         return TRK_ERROR;
     }
-    if (in == NULL)
+    if ((in == NULL) || ((in->detNum > 0u) && (in->dets == NULL)))
     {
         return TRK_ERROR;
     }
@@ -221,19 +257,30 @@ Trk_Status_t Trk_Step(const Trk_In_t* in, Trk_Out_t* out)
     gTiming.inferenceMs = 0.f;
     if ((in->dets != NULL) && (in->detNum > 0u))
     {
-        // ---- preprocess: 特征编码 ----
+        // ---- preprocess: 特征编码 (直写模型输入区, 零拷贝) ----
         n = (u32_t)in->detNum;
         if (n > TRK_MAX_PTS)
         {
             n = TRK_MAX_PTS;
         }
-        nRoi = Trk_FeatureBuild(in, gPrm.pcr, gPts6, gRoi);
+        nRoi = Trk_FeatureBuild(in, gPrm.pcr, gIn.data, gRoi, TRK_MAX_PTS);
         t1 = Trk_TimeNs();
         gTiming.preprocessMs = (f32_t)((f64_t)(t1 - t0) / TRK_NS_PER_MS);
         // ---- inference: ROI 内无点则跳过 (对齐 detector.run 的 in_roi 判定) ----
         if (nRoi > 0u)
         {
-            nDet = Trk_ModelRun(gPts6, n, gDets, NNC_MAX_DETS);
+            gIn.c = 1u;
+            gIn.h = n;
+            gIn.w = TRK_PTS_FEAT;
+            // 多支: 各支按自己几何串行推理并解码, 合并成一个检测集; 单支保持原路径
+            nDet = (gCfg.branchNum > 1u)
+                       ? Trk_ModelRunBranches(gIn.data, n, gDets, NNC_MAX_DETS)
+                       : Trk_ModelRun(gIn.data, n, gDets, NNC_MAX_DETS);
+            if (nDet == TRK_MODEL_FAILED)
+            {
+                Trk_Log(TRK_LOG_ERR, "step: 模型 Fault, 本帧不更新航迹");
+                return TRK_ERROR;
+            }
             nObj = apiDetsToObjs(gDets, nDet, gObjs);
         }
         gTiming.inferenceMs = (f32_t)((f64_t)(Trk_TimeNs() - t1) / TRK_NS_PER_MS);
@@ -304,10 +351,9 @@ void Trk_GetTiming(Trk_Timing_t* out)
 void Trk_Deinit(void)
 {
     Trk_ModelClose();
-    free(gPts6);
     free(gRoi);
-    gPts6 = NULL;
     gRoi = NULL;
+    memset(&gIn, 0, sizeof(gIn));
     memset(gTrks, 0, sizeof(gTrks));
     gNTrk = 0u;
     gInited = 0u;

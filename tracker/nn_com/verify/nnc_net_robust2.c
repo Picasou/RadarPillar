@@ -68,7 +68,7 @@ u32_t net_test_robust_ops(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
     }
 
     // ---- scatter: 0 柱 → 全零图; 坐标越界 → FALSE
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     feat.data = r2A;
     feat.c = 32u;
     feat.h = 0u;
@@ -107,16 +107,17 @@ u32_t net_test_robust_ops(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
             "pillars/feat 为 NULL 返回 FALSE");
 
     // ---- vfe: NULL bias / cin 不符
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     vp.cin = NNC_VFE_IN;
     vp.cout = NNC_VFE_OUT;
     vp.w = r2A;
     vp.b = NULL;
-    R2_CASE("vfe_null_pillars", (nnc_vfe(ctx, r2A, NULL, 1u, &vp, r2B) == FALSE),
+    R2_CASE("vfe_null_pillars", (nnc_vfe(&ctx->ws, r2A, NULL, 1u, &vp, &ctx->geo, r2B) == FALSE),
             "pillars=NULL 返回 FALSE");
     vp.b = r2A;
     vp.cin = 11u;
-    R2_CASE("vfe_bad_cin", nnc_vfe(ctx, r2A, r2Pillar, 1u, &vp, r2B) == FALSE, "cin!=12 返回 FALSE");
+    R2_CASE("vfe_bad_cin", nnc_vfe(&ctx->ws, r2A, r2Pillar, 1u, &vp, &ctx->geo, r2B) == FALSE,
+            "cin!=12 返回 FALSE");
 
     // ---- attention: M 超上限 / M=0
     {
@@ -138,11 +139,11 @@ u32_t net_test_robust_ops(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         ap.bff2 = r2A;
         ap.ln2W = r2A;
         ap.ln2B = r2A;
-        nnc_init(ctx);
-        ok = (nnc_attention(ctx, r2B, 0u, &ap) != FALSE);
+        nnc_init_std(ctx);
+        ok = (nnc_attention(&ctx->ws, r2B, 0u, &ap) != FALSE);
         R2_CASE("attn_m0", ok, "M=0 返回 TRUE (空输入直接成功)");
-        nnc_init(ctx);
-        R2_CASE("attn_m_overflow", nnc_attention(ctx, r2B, NNC_ATTN_MAX_M + 1u, &ap) == FALSE,
+        nnc_init_std(ctx);
+        R2_CASE("attn_m_overflow", nnc_attention(&ctx->ws, r2B, NNC_ATTN_MAX_M + 1u, &ap) == FALSE,
                 "M > NNC_ATTN_MAX_M 返回 FALSE");
     }
 
@@ -167,21 +168,21 @@ u32_t net_test_robust_ops(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         out.h = 3u;
         out.w = 3u;
         out.cap = R2_CAP * 8u;
-        R2_CASE("conv_bad_k", nnc_conv2d(ctx, &feat, &out, &cp) == FALSE, "k=2 返回 FALSE");
+        R2_CASE("conv_bad_k", nnc_conv2d(&ctx->ws, &feat, &out, &cp) == FALSE, "k=2 返回 FALSE");
         cp.k = 3u;
         cp.s = 3u;            // 只支持 1 / 2
-        R2_CASE("conv_bad_s", nnc_conv2d(ctx, &feat, &out, &cp) == FALSE, "s=3 返回 FALSE");
+        R2_CASE("conv_bad_s", nnc_conv2d(&ctx->ws, &feat, &out, &cp) == FALSE, "s=3 返回 FALSE");
         cp.s = 1u;
         out.h = 4u;           // 形状与推导不符
-        R2_CASE("conv_bad_shape", nnc_conv2d(ctx, &feat, &out, &cp) == FALSE,
+        R2_CASE("conv_bad_shape", nnc_conv2d(&ctx->ws, &feat, &out, &cp) == FALSE,
                 "out 形状与推导不符返回 FALSE");
         out.h = 3u;
         cp.cin = 5u;
-        R2_CASE("conv_cin_mismatch", nnc_conv2d(ctx, &feat, &out, &cp) == FALSE,
+        R2_CASE("conv_cin_mismatch", nnc_conv2d(&ctx->ws, &feat, &out, &cp) == FALSE,
                 "cin 与张量通道不符返回 FALSE");
         cp.cin = 4u;
         cp.w = NULL;
-        R2_CASE("conv_null_w", nnc_conv2d(ctx, &feat, &out, &cp) == FALSE, "权重 NULL 返回 FALSE");
+        R2_CASE("conv_null_w", nnc_conv2d(&ctx->ws, &feat, &out, &cp) == FALSE, "权重 NULL 返回 FALSE");
     }
 
     // ---- decode ellipse: 非法参数 / logits 形状不符 / NULL
@@ -216,7 +217,7 @@ u32_t net_test_robust_ops(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         {
             r2A[num] = -10.f;   // 全低分 → 空集
         }
-        nnc_init(ctx);
+        nnc_init_std(ctx);
         num = 99u;
         ok = (nnc_decode_nms_ellipse(ctx, &lg, &ep, ctx->det, &num) != FALSE) && (num == 0u);
         R2_CASE("ellipse_empty", ok, "全低分: 返回 TRUE 且 0 框");
@@ -263,7 +264,7 @@ u32_t net_test_robust_ops(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
         r2Coord[1] = 2;
         r2Coord[2] = 2;
         r2Coord[3] = 2;        // 与第一行重复
-        nnc_init(ctx);
+        nnc_init_std(ctx);
         R2_CASE("sparse_dup_coords",
                 nnc_sparse_subm(ctx, r2B, r2Coord, 2u, &sp, r2B + 1024u, (u16_t*)(r2B + 4096u),
                                 16u, &num) == FALSE, "重复坐标返回 FALSE");
@@ -273,7 +274,7 @@ u32_t net_test_robust_ops(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
                 nnc_sparse_subm(ctx, r2B, r2Coord, 2u, &sp, r2B + 1024u, (u16_t*)(r2B + 4096u),
                                 16u, &num) == FALSE, "坐标越界返回 FALSE");
         r2Coord[2] = 2;
-        nnc_init(ctx);
+        nnc_init_std(ctx);
         num = 99u;
         R2_CASE("sparse_zero_rows",
                 nnc_sparse_subm(ctx, NULL, NULL, 0u, &sp, r2B + 1024u, (u16_t*)(r2B + 4096u),

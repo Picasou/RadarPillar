@@ -4,8 +4,8 @@
 // sparse_to_dense: 稀疏 (num,C) → 稠密 (C,H,W), 先清零再逐行写
 
 /*____________________ interface ______________________*/
-u8_t nnc_sparse_to_dense(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u32_t num,
-                         Nnc_Tensor_t* out)
+u8_t nnc_sparse_to_dense_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u32_t num,
+                             Nnc_Tensor_t* out)
 {
     u32_t plane;
     u32_t i;

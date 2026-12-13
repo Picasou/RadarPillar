@@ -1,0 +1,40 @@
+pack_version 2
+quant_math_version 1
+arena_bytes 876544
+weights_bytes 854976
+weights_sha256 4f3520cee45d97638eddee2739f99c7e9f3604e7b03b2a10f7c2187c11309a70
+n_ops 33
+n_layers 24
+n_segs 134
+n_slayers 0
+n_bufs 32
+input_shape 1 1024 6
+output_shape 5 60 20
+qws_positions 64
+qws_channels 8
+qws_reduction 64
+grid 40 120 1
+voxel 1 0.5 20
+pcr 0 -30 -10 34 30 10
+max_pts_pillar 16
+vfe_cin 12
+vfe_cout 32
+attn_d 32
+attn_f 32
+attn_ln_eps 1e-05
+dec_h 60
+dec_w 20
+dec_hm 1
+dec_score_thres 0.2
+dec_post_max 40
+dec_x_step 2
+dec_y_step 1
+dec_x_min 0
+dec_y_min -30
+dec_limit_min 0 -30
+dec_limit_max 30 30
+ell_thresh 1.5
+ell_len 5
+ell_wid 2
+ell_min_speed 0.5
+ell_fallback_r 1

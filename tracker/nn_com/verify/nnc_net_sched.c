@@ -15,7 +15,7 @@ static void sc_setup_conv(Nnc_Ctx_t* ctx)
 {
     u32_t i;
 
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     for (i = 1u; i < NNC_NUM_BUF; i++)
     {
         ctx->buf[i].data = (i == SC_BUF_A) ? scMemA : scMemB;
@@ -118,14 +118,14 @@ u32_t net_test_schedule(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
     ctx->opNum = NNC_MAX_OPS + 1u;
     SC_CASE("opNum_overflow", sc_expect_fault(ctx, "opNum 超限"), "opNum > NNC_MAX_OPS 置 Fault");
     sc_setup_conv(ctx);
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     SC_CASE("reinit_recovers", (ctx->state == Nnc_State_Ready) && (ctx->opNum == 0u),
             "nnc_init 把 Fault/脏 ctx 复位为 Ready");
     {
         // Fault -> init -> 重新绑 buf 建表 -> 可正常运行 (init 会清 buf 的 data 指针, 须重绑)
         sc_setup_conv(ctx);
         ctx->state = Nnc_State_Fault;
-        nnc_init(ctx);
+        nnc_init_std(ctx);
         sc_setup_conv(ctx);
         SC_CASE("reinit_then_rerun", sc_expect_ok(ctx, "重建表后运行"), "Fault -> init -> 重绑 buf -> 重跑成功");
     }
@@ -226,7 +226,7 @@ u32_t net_test_schedule(Nnc_Ctx_t* ctx, Nnc_NetSum_t* sum)
                 "op0 Fault 后 op1 不执行, 其输出 buf 未被改写");
     }
     // ---- 重复 init 清掉 Fault
-    nnc_init(ctx);
+    nnc_init_std(ctx);
     SC_CASE("init_after_fault", ctx->state == Nnc_State_Ready, "Fault 后 nnc_init 恢复 Ready");
     return nFail;
 }

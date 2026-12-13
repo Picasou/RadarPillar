@@ -1,0 +1,621 @@
+{
+  "pack_version": 2,
+  "n_ops": 33,
+  "n_segs": 134,
+  "n_layers": 24,
+  "n_slayers": 0,
+  "n_bufs": 32,
+  "weights_bytes": 854976,
+  "convert_time_ms": 0,
+  "arena_bytes": 876544,
+  "tensors": [
+    {
+      "name": "pts",
+      "id": 0,
+      "shape": [
+        1,
+        1024,
+        6
+      ],
+      "dtype": "f32",
+      "bytes": 24576,
+      "first": -1,
+      "last": 1,
+      "scale": 1.0,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "/Vfe_output_0",
+      "id": 1,
+      "shape": [
+        32,
+        4096,
+        1
+      ],
+      "dtype": "f32",
+      "bytes": 524288,
+      "first": 1,
+      "last": 3,
+      "scale": 1.0,
+      "zp": 0,
+      "offset": 352256
+    },
+    {
+      "name": "scatter_q",
+      "id": 2,
+      "shape": [
+        32,
+        24,
+        64
+      ],
+      "dtype": "u8",
+      "bytes": 49152,
+      "first": 3,
+      "last": 4,
+      "scale": 0.007527010515332222,
+      "zp": 88,
+      "offset": 0
+    },
+    {
+      "name": "blk0_l0",
+      "id": 3,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 4,
+      "last": 5,
+      "scale": 0.0402260422706604,
+      "zp": 0,
+      "offset": 49152
+    },
+    {
+      "name": "blk0_l1",
+      "id": 4,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 5,
+      "last": 6,
+      "scale": 0.0396583192050457,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "blk0_l2",
+      "id": 5,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 6,
+      "last": 7,
+      "scale": 0.02543925866484642,
+      "zp": 0,
+      "offset": 24576
+    },
+    {
+      "name": "blk0_l3",
+      "id": 6,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 7,
+      "last": 9,
+      "scale": 0.018010323867201805,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "deblock0",
+      "id": 7,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 8,
+      "last": 23,
+      "scale": 0.01586303673684597,
+      "zp": 0,
+      "offset": 30720
+    },
+    {
+      "name": "blk1_l0",
+      "id": 8,
+      "shape": [
+        64,
+        6,
+        16
+      ],
+      "dtype": "u8",
+      "bytes": 6144,
+      "first": 9,
+      "last": 10,
+      "scale": 0.014225929044187069,
+      "zp": 0,
+      "offset": 24576
+    },
+    {
+      "name": "blk1_l1",
+      "id": 9,
+      "shape": [
+        64,
+        6,
+        16
+      ],
+      "dtype": "u8",
+      "bytes": 6144,
+      "first": 10,
+      "last": 11,
+      "scale": 0.01694977842271328,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "blk1_l2",
+      "id": 10,
+      "shape": [
+        64,
+        6,
+        16
+      ],
+      "dtype": "u8",
+      "bytes": 6144,
+      "first": 11,
+      "last": 12,
+      "scale": 0.014008458703756332,
+      "zp": 0,
+      "offset": 6144
+    },
+    {
+      "name": "blk1_l3",
+      "id": 11,
+      "shape": [
+        64,
+        6,
+        16
+      ],
+      "dtype": "u8",
+      "bytes": 6144,
+      "first": 12,
+      "last": 13,
+      "scale": 0.011255989782512188,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "blk1_l4",
+      "id": 12,
+      "shape": [
+        64,
+        6,
+        16
+      ],
+      "dtype": "u8",
+      "bytes": 6144,
+      "first": 13,
+      "last": 14,
+      "scale": 0.008060594089329243,
+      "zp": 0,
+      "offset": 6144
+    },
+    {
+      "name": "blk1_l5",
+      "id": 13,
+      "shape": [
+        64,
+        6,
+        16
+      ],
+      "dtype": "u8",
+      "bytes": 6144,
+      "first": 14,
+      "last": 16,
+      "scale": 0.011188323609530926,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "deblock1",
+      "id": 14,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 15,
+      "last": 23,
+      "scale": 0.008875947445631027,
+      "zp": 0,
+      "offset": 55296
+    },
+    {
+      "name": "blk2_l0",
+      "id": 15,
+      "shape": [
+        64,
+        3,
+        8
+      ],
+      "dtype": "u8",
+      "bytes": 1536,
+      "first": 16,
+      "last": 17,
+      "scale": 0.006226778961718082,
+      "zp": 0,
+      "offset": 6144
+    },
+    {
+      "name": "blk2_l1",
+      "id": 16,
+      "shape": [
+        64,
+        3,
+        8
+      ],
+      "dtype": "u8",
+      "bytes": 1536,
+      "first": 17,
+      "last": 18,
+      "scale": 0.006393490359187126,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "blk2_l2",
+      "id": 17,
+      "shape": [
+        64,
+        3,
+        8
+      ],
+      "dtype": "u8",
+      "bytes": 1536,
+      "first": 18,
+      "last": 19,
+      "scale": 0.006242949049919844,
+      "zp": 0,
+      "offset": 1536
+    },
+    {
+      "name": "blk2_l3",
+      "id": 18,
+      "shape": [
+        64,
+        3,
+        8
+      ],
+      "dtype": "u8",
+      "bytes": 1536,
+      "first": 19,
+      "last": 20,
+      "scale": 0.005983864888548851,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "blk2_l4",
+      "id": 19,
+      "shape": [
+        64,
+        3,
+        8
+      ],
+      "dtype": "u8",
+      "bytes": 1536,
+      "first": 20,
+      "last": 21,
+      "scale": 0.007417030166834593,
+      "zp": 0,
+      "offset": 1536
+    },
+    {
+      "name": "blk2_l5",
+      "id": 20,
+      "shape": [
+        64,
+        3,
+        8
+      ],
+      "dtype": "u8",
+      "bytes": 1536,
+      "first": 21,
+      "last": 22,
+      "scale": 0.005862080957740545,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "deblock2",
+      "id": 21,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 22,
+      "last": 23,
+      "scale": 0.009571969509124756,
+      "zp": 0,
+      "offset": 79872
+    },
+    {
+      "name": "neck_concat",
+      "id": 22,
+      "shape": [
+        192,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 73728,
+      "first": 23,
+      "last": 24,
+      "scale": 0.01586303673684597,
+      "zp": 0,
+      "offset": 30720
+    },
+    {
+      "name": "head_shared",
+      "id": 23,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 24,
+      "last": 25,
+      "scale": 0.006030839867889881,
+      "zp": 0,
+      "offset": 0
+    },
+    {
+      "name": "head_trunk",
+      "id": 24,
+      "shape": [
+        64,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 24576,
+      "first": 25,
+      "last": 28,
+      "scale": 0.01985735446214676,
+      "zp": 0,
+      "offset": 24576
+    },
+    {
+      "name": "head_hm",
+      "id": 25,
+      "shape": [
+        1,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 384,
+      "first": 26,
+      "last": 29,
+      "scale": 0.03546049818396568,
+      "zp": 248,
+      "offset": 0
+    },
+    {
+      "name": "head_reg",
+      "id": 26,
+      "shape": [
+        2,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 768,
+      "first": 27,
+      "last": 30,
+      "scale": 0.003614319022744894,
+      "zp": 0,
+      "offset": 384
+    },
+    {
+      "name": "head_vel",
+      "id": 27,
+      "shape": [
+        2,
+        12,
+        32
+      ],
+      "dtype": "u8",
+      "bytes": 768,
+      "first": 28,
+      "last": 31,
+      "scale": 0.11846984177827835,
+      "zp": 132,
+      "offset": 1152
+    },
+    {
+      "name": "hm_dq",
+      "id": 28,
+      "shape": [
+        1,
+        12,
+        32
+      ],
+      "dtype": "f32",
+      "bytes": 1536,
+      "first": 29,
+      "last": 32,
+      "scale": 1.0,
+      "zp": 0,
+      "offset": 8064
+    },
+    {
+      "name": "reg_dq",
+      "id": 29,
+      "shape": [
+        2,
+        12,
+        32
+      ],
+      "dtype": "f32",
+      "bytes": 3072,
+      "first": 30,
+      "last": 32,
+      "scale": 1.0,
+      "zp": 0,
+      "offset": 1920
+    },
+    {
+      "name": "vel_dq",
+      "id": 30,
+      "shape": [
+        2,
+        12,
+        32
+      ],
+      "dtype": "f32",
+      "bytes": 3072,
+      "first": 31,
+      "last": 32,
+      "scale": 1.0,
+      "zp": 0,
+      "offset": 4992
+    },
+    {
+      "name": "logits",
+      "id": 31,
+      "shape": [
+        5,
+        12,
+        32
+      ],
+      "dtype": "f32",
+      "bytes": 7680,
+      "first": 32,
+      "last": 33,
+      "scale": 1.0,
+      "zp": 0,
+      "offset": 9600
+    }
+  ],
+  "scratch": {
+    "name": "attn_scratch",
+    "bytes": 352256,
+    "first": 2,
+    "last": 2,
+    "offset": 0
+  },
+  "aliases": [],
+  "concat_aliases": [
+    {
+      "dst": 22,
+      "srcs": [
+        7,
+        14,
+        21
+      ]
+    }
+  ],
+  "planner": {
+    "lower_bound_bytes": 876544,
+    "order": "end",
+    "fit": "lowest",
+    "arena_bytes": 876544,
+    "tries": [
+      {
+        "order": "size",
+        "fit": "lowest",
+        "arena": 876544
+      },
+      {
+        "order": "size",
+        "fit": "best",
+        "arena": 876544
+      },
+      {
+        "order": "size_life",
+        "fit": "lowest",
+        "arena": 876544
+      },
+      {
+        "order": "size_life",
+        "fit": "best",
+        "arena": 876544
+      },
+      {
+        "order": "life",
+        "fit": "lowest",
+        "arena": 876544
+      },
+      {
+        "order": "life",
+        "fit": "best",
+        "arena": 876544
+      },
+      {
+        "order": "start",
+        "fit": "lowest",
+        "arena": 901120
+      },
+      {
+        "order": "start",
+        "fit": "best",
+        "arena": 901120
+      },
+      {
+        "order": "end",
+        "fit": "lowest",
+        "arena": 876544
+      },
+      {
+        "order": "end",
+        "fit": "best",
+        "arena": 876544
+      }
+    ],
+    "scratch": {
+      "name": "attn_scratch",
+      "bytes": 352256,
+      "first": 2,
+      "last": 2,
+      "offset": 0
+    },
+    "aliases": [],
+    "concat_aliases": [
+      {
+        "dst": 22,
+        "srcs": [
+          7,
+          14,
+          21
+        ]
+      }
+    ]
+  },
+  "manifest_sha256": "637b11a55c8d9f8e55def73371c8583655bd78e7dca65a1d213905904da6a3f3",
+  "onnx_sha256": "90cd48c8bdf6834b89b51ac7b78d6af07dd2404c73f68f882de0cf61f0c8bc4b"
+}

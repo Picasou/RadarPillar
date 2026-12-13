@@ -4,7 +4,7 @@
 
 #if defined(__aarch64__)
 /*____________________ interface ______________________*/
-u8_t nnc_conv2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
+u8_t nnc_conv2d_neon(Nnc_Workspace_t* ws, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                      const Nnc_ConvParam_t* p)
 {
     u32_t cin;
@@ -18,7 +18,7 @@ u8_t nnc_conv2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
     u32_t ho;
     u32_t wo0;
 
-    if ((ctx == NULL) || (in == NULL) || (out == NULL) || (p == NULL))
+    if ((ws == NULL) || (in == NULL) || (out == NULL) || (p == NULL))
     {
         return FALSE;
     }
@@ -90,7 +90,7 @@ u8_t nnc_conv2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                     for (kx = 0u; kx < k; kx++)
                     {
                         u32_t kk = (c * k + ky) * k + kx;
-                        f32_t* dst = &ctx->im2col[kk * cn];
+                        f32_t* dst = &ws->im2col[kk * cn];
                         s32_t iw0 = (s32_t)(wo0 * s + kx) - (s32_t)pad;
 
                         for (j = 0u; j < cn; j++)
@@ -109,13 +109,13 @@ u8_t nnc_conv2d_neon(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out,
                     }
                 }
             }
-            nnc_gemm_neon(p->w, ctx->im2col, ctx->convOut, cout, cn, kkMax);
+            nnc_gemm_neon(p->w, ws->im2col, ws->convOut, cout, cn, kkMax);
             // epilogue: bias + 可选 ReLU, 标量 (cn 小, 相对 GEMM 可忽略)
             for (o = 0u; o < cout; o++)
             {
                 f32_t bias = p->b[o];
                 f32_t* dstRow = &out->data[(o * hout + ho) * wout + wo0];
-                const f32_t* srcRow = &ctx->convOut[o * cn];
+                const f32_t* srcRow = &ws->convOut[o * cn];
 
                 for (j = 0u; j < cn; j++)
                 {
