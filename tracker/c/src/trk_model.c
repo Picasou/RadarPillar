@@ -3,12 +3,14 @@
 #include <stdlib.h>
 #include <limits.h>
 
-// 模型适配: pack → 统一内存池 (激活 + 阶段共享区按生命周期排布) → logits; 后处理由专门应用层显式调用
+// 模型适配: pack → 统一内存池 (激活 + 阶段共享区合一) → logits; 后处理由专门应用层显式调用
 // 三分支按分支名顺序串行执行, 两种内存模式 (Trk_ModelSetReuse / TRK_MODEL_REUSE):
 //   复用 (默认): 三支共用一个 Nnc_Ctx_t、一块统一内存池、一份工作区、一份权重 (权重 SHA 相同才共享)
 //   不复用:     每支各持 ctx/池/工作区/权重, 与三支各持的旧行为逐字节一致
-// 统一池 (act) 按 liveness 逐 buf 生命周期排布: buf 视图指向池内偏移, 不重叠但跨段复用;
-// 阶段共享区 (stage): pillar/map/pair/cand 等七块逐帧中间量, 由 nnc_stage_bind 落指针.
+// 统一池一次分配, 布局 [首 canary 64B | 激活区 | 阶段共享区 | 尾 canary 64B]:
+//   激活区按 liveness 逐 buf 生命周期排布, buf 视图指向池内偏移, 不重叠但跨段复用;
+//   阶段共享区 (pillar/map/pair/cand 等七块逐帧中间量) 是池尾常驻段, 与激活区地址互斥,
+//   三支同址轮换, 由 nnc_stage_bind 落指针.
 // 单支 API (Trk_ModelOpen/Execute/Run/InputBuf/Context) 只操作实例 0, 保持旧行为不变
 #define MDL_CAP_SCATTER (NNC_SPATIAL_C * NNC_SPATIAL_H_DEFAULT * NNC_SPATIAL_W_DEFAULT)
 static const u32_t mdlAttnWant[12] = {3072u, 96u, 1024u, 32u, 32u, 32u, 1024u, 32u, 1024u, 32u, 32u, 32u};
@@ -20,14 +22,13 @@ typedef struct
     Trk_ModelPack_t pack;
     void* owned[NNC_NUM_BUF];   // legacy/扩展包: 逐 buf 视图 (指向池内生命周期切分)
     u32_t actOff[NNC_NUM_BUF];  // 生命周期排布: buf 视图在池内字节偏移
-    u8_t* act;              // 本支激活池视图 (v2 含前后 canary, 指向块起点)
-    u32_t actBytes;         // 本支所需字节 (v2 = arenaBytes; 扩展包 = 生命周期切分深)
-    u32_t actCap;           // 底层块容量 (>= actBytes + 2 canary)
-    u8_t* stage;            // 本支阶段共享区 (pillar/map/pair/cand 等中间量)
-    u32_t stageBytes;
+    u8_t* act;              // 统一池基址 (首尾各 64B canary, 激活区紧跟首 canary)
+    u32_t actBytes;         // 本支激活区深 (v2 = arenaBytes; 扩展包 = 生命周期切分深)
+    u32_t actCap;           // 底层块容量 (= 2 canary + 激活区 + 阶段共享区)
+    u32_t stageOff;         // 阶段共享区在池内偏移 (= 首 canary + align64(激活区深))
     void* wsMem;            // 阶段 scratch + 本核 tile 的共享/单核工作区
     u32_t wsBytes;
-    u8_t ownsCtx, ownsAct, ownsWs, ownsStage;   // 复用模式下仅首支置位, 关闭时逐支回收
+    u8_t ownsCtx, ownsAct, ownsWs;   // 复用模式下仅首支置位, 关闭时逐支回收
     u8_t weightsBorrowed;   // 1: pack.weights 指向首支共享块, 释放时不得 free
     u8_t loaded, post;
     u32_t out;              // 图输出 buf
@@ -83,7 +84,7 @@ static u8_t mdlSegN(const Trk_ModelPack_t* pk, u32_t id, u64_t want)
     return (id < pk->nSegs) && ((u64_t)pk->segs[id].cnt == want);
 }
 
-// v2 物理 arena 的 canary 完整性: 每次推理后检查, 越界即 Fault
+// 统一池 canary 完整性 (v2): 池首尾各 64B, 每次推理后检查, 越界即 Fault
 static u8_t mdlArenaOk(const MdlInst_t* m)
 {
     u32_t i;
@@ -92,14 +93,14 @@ static u8_t mdlArenaOk(const MdlInst_t* m)
     {
         return TRUE;
     }
-    if (m->act == NULL)
+    if ((m->act == NULL) || (m->actCap < 2u * MDL_CANARY_LEN))
     {
         return FALSE;
     }
     for (i = 0u; i < MDL_CANARY_LEN; i++)
     {
         if ((m->act[i] != MDL_CANARY_BYTE) ||
-            (m->act[MDL_CANARY_LEN + m->actBytes + i] != MDL_CANARY_BYTE))
+            (m->act[m->actCap - MDL_CANARY_LEN + i] != MDL_CANARY_BYTE))
         {
             return FALSE;
         }
@@ -107,14 +108,13 @@ static u8_t mdlArenaOk(const MdlInst_t* m)
     return TRUE;
 }
 
-// 复用共享块时每支尾 canary 位置不同 (随该支 arenaBytes): 每次推理前重新布防
+// 每次推理前重新布防池首尾 canary (池尾位于阶段共享区之后)
 static void mdlArmCanary(MdlInst_t* m)
 {
-    if ((m->pack.version == 2u) && (m->act != NULL) &&
-        ((u64_t)MDL_CANARY_LEN + m->actBytes + MDL_CANARY_LEN <= m->actCap))
+    if ((m->pack.version == 2u) && (m->act != NULL) && (m->actCap >= 2u * MDL_CANARY_LEN))
     {
         memset(m->act, MDL_CANARY_BYTE, MDL_CANARY_LEN);
-        memset(m->act + MDL_CANARY_LEN + m->actBytes, MDL_CANARY_BYTE, MDL_CANARY_LEN);
+        memset(m->act + m->actCap - MDL_CANARY_LEN, MDL_CANARY_BYTE, MDL_CANARY_LEN);
     }
 }
 
@@ -649,7 +649,7 @@ static u8_t mdlActPlan(const MdlInst_t* m, u32_t* actBytes, u32_t off[NNC_NUM_BU
     return (depth != 0u) ? TRUE : FALSE;
 }
 
-// 按生命周期排布的偏移切分 owned[] 视图 (指向池内偏移); buf0 是只读输入区, 各支同址安全
+// 按生命周期排布的偏移切分 owned[] 视图 (首 canary 之后指向池内偏移); buf0 是只读输入区, 各支同址安全
 static void mdlCarve(MdlInst_t* m)
 {
     const Trk_ModelPack_t* pk = &m->pack;
@@ -659,7 +659,7 @@ static void mdlCarve(MdlInst_t* m)
     {
         u32_t cap = pk->extended ? pk->tensors[i].cap : mdlCapOf(m, i);
 
-        m->owned[i] = (cap != 0u) ? (void*)(m->act + m->actOff[i]) : NULL;
+        m->owned[i] = (cap != 0u) ? (void*)(m->act + MDL_CANARY_LEN + m->actOff[i]) : NULL;
     }
 }
 
@@ -673,10 +673,6 @@ static void mdlInstClose(MdlInst_t* m)
     if (m->ownsAct)
     {
         free(m->act);
-    }
-    if (m->ownsStage)
-    {
-        free(m->stage);
     }
     if (m->ownsWs)
     {
@@ -714,7 +710,7 @@ static u8_t mdlBranchLoad(MdlInst_t* m, const char* dir)
 u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_t* cfg)
 {
     Trk_ModelPack_t* first;
-    u32_t i, maxAct = 0u, maxWs = 0u, maxStage = 0u;
+    u32_t i, maxAct = 0u, maxWs = 0u;
 
     Trk_ModelClose();
     if ((cfg == NULL) || (dirs == NULL) || (count == 0u) || (count > TRK_MAX_BRANCH))
@@ -794,7 +790,6 @@ u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_
             return FALSE;
         }
         gMdl[i].actBytes = need;
-        gMdl[i].stageBytes = (u32_t)nnc_stage_bytes(ctx);
         // 绑定一次以计算该支工作区 (mdlReset 在 act 未分配时只写 NULL 视图, 不执行算子)
         if (!mdlBindCtx(&gMdl[i]))
         {
@@ -814,12 +809,10 @@ u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_
         {
             maxAct = need;
         }
-        if (gMdl[i].stageBytes > maxStage)
-        {
-            maxStage = gMdl[i].stageBytes;
-        }
     }
-    // 3) 激活池与阶段共享区: 复用一份 (容量 = 最大支 + 前后 canary), 否则逐支; 扩展包切 buf 视图
+    // 3) 统一池: 一次分配 [首 canary | 激活区 | 阶段共享区 | 尾 canary], 池深取三支
+    //    各自 (激活+阶段) 总量最大者 (共享 ctx 时阶段区三支同大, 等价于 max 激活 + 阶段);
+    //    复用一份, 否则逐支; 扩展包切 buf 视图
     for (i = 0u; i < count; i++)
     {
         u32_t cap;
@@ -828,33 +821,30 @@ u8_t Trk_ModelOpenBranches(const char* const dirs[], u32_t count, const Trk_Cfg_
         {
             gMdl[i].act = gMdl[0].act;
             gMdl[i].actCap = gMdl[0].actCap;
-            gMdl[i].stage = gMdl[0].stage;
+            gMdl[i].stageOff = gMdl[0].stageOff;
         }
         else
         {
-            cap = (gMdlReuse ? maxAct : gMdl[i].actBytes) + 2u * MDL_CANARY_LEN;
+            u32_t actZone = mdlAlign64(gMdlReuse ? maxAct : gMdl[i].actBytes);
+            u32_t stageBytes = (u32_t)nnc_stage_bytes(gMdl[i].ctx);
+
+            cap = MDL_CANARY_LEN + actZone + stageBytes + MDL_CANARY_LEN;
             if (posix_memalign((void**)&gMdl[i].act, 64u, cap))
             {
                 Trk_ModelClose();
                 return FALSE;
             }
             gMdl[i].actCap = cap;
+            gMdl[i].stageOff = MDL_CANARY_LEN + actZone;
             gMdl[i].ownsAct = 1u;
             memset(gMdl[i].act, MDL_CANARY_BYTE, cap);
-            if (posix_memalign((void**)&gMdl[i].stage, 64u, maxStage))
-            {
-                Trk_ModelClose();
-                return FALSE;
-            }
-            gMdl[i].ownsStage = 1u;
-            memset(gMdl[i].stage, 0, maxStage);
         }
         if (gMdl[i].pack.version != 2u)
         {
             mdlCarve(&gMdl[i]);
         }
-        // 阶段共享区绑定: pillar/map/pair/cand 指针落位 (复用 ctx 时逐支同址重绑)
-        if (!nnc_stage_bind(gMdl[i].ctx, gMdl[i].stage))
+        // 阶段共享区绑定 (池尾常驻段): pillar/map/pair/cand 指针落位 (复用 ctx 时逐支同址重绑)
+        if (!nnc_stage_bind(gMdl[i].ctx, gMdl[i].act + gMdl[i].stageOff))
         {
             Trk_ModelClose();
             return FALSE;

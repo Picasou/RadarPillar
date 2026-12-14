@@ -100,16 +100,61 @@ reuse=1 较 item66 再降 ≈0.5 MiB（Ctx 631,680→17,344 B −0.59 MiB，激�
 3. 阶段共享区格数取多支最大网格（middle 8960 格），near/far 支复用同一块（略多余但正确）；`stageCells` bind 后固定，运行期 geo 切换不再改变布局。
 4. INT8 稀疏链仍受 item70 边界约束（整型稀疏内核未落地），本轮 v2 验证覆盖 INT8 dense 包。
 
-## 7. 复现命令
+## 7. 合并池：激活池与阶段共享区合一（item66 后续，2026-12-14）
+
+### 7.1 设计论证：两种排布方案的取舍
+
+stage 七租户的生命周期：pillarize 起写（pillar 表 + cellToPillar）→ 稀疏段使用（map/pair/坐标双缓冲）→ decode 用 cand/suppressed——全部帧内生成、帧间无依赖。并入统一池有两种方案：
+
+- **方案 A（stage 租户当特殊 buf 进 liveness 排布）**：给七租户手工指定 (born, dead) 区间参与 first-fit 折叠。问题：租户不是 tensor buf，需扩展 `Mdl_Slot_t` 的排布数据结构；`sparseCoordBuf[2]` 是交替读写的双缓冲，生命周期语义复杂；first-fit 候选位置机制会扰动现有 buf 排布，234 组对拍需全部重验。收益只有"stage 与激活的跨段折叠"，而 stage 租户本身跨度覆盖 pillarize→decode 全帧，可折叠空间≈0。
+- **方案 B（stage 作为池尾常驻段，与激活段地址错开）**：激活区 first-fit 仍限制在 `[0, actZone)`，stage 固定在 `[actZone, actZone+stageBytes)`。地址互斥是布局层面的静态事实，不依赖任何运行时证明；三支串行同址轮换语义不变。收益是分配次数从两次减到一次。
+
+选 **B**：静态可论证（地址互斥由排布保证，非由生命周期推导），且方案 A 的唯一收益（跨段折叠）对全帧常驻的 stage 租户为零。
+
+### 7.2 实现
+
+- `trk_model.c`：`MdlInst_t` 删除 `stage/stageBytes/ownsStage` 三字段，新增 `stageOff`（阶段区池内偏移 = 64 + align64(激活区深)）；两次 `posix_memalign` 合并为一次，布局 `[首 canary 64B | 激活区 | 阶段共享区 | 尾 canary 64B]`。legacy buf 视图统一移到首 canary 之后（与 v2 一致）。
+- 池深口径统一：`cap = 64 + align64(激活区深) + stageBytes + 64`；复用时激活区深取三支最大（`maxAct`）、阶段区共享 ctx 后三支同大，等价于"池深取三支各自(激活+阶段)总量最大者"；不复用时逐支各持一块。
+- canary 口径改为物理池首尾：`mdlArenaOk`/`mdlArmCanary`（v2 路径）检查/布防 `[0,64)` 与 `[actCap-64, actCap)`，尾 canary 位于阶段区之后，可捕获阶段区越界。
+- 阶段区预填从全零改为全 0xA5（随池统一 memset）；所有租户使用前均显式初始化（`sparseMapIn` 由 `nnc_sparse_map_fill` memset、`sparseMapOut` 由 build strided memset、`cand` 按 n 写入、`suppressed` decode 前清零、坐标双缓冲逐层写出），无读-before-写路径，逐位对拍确认无行为变化。
+
+### 7.3 验证（硬约束，全绿）
+
+| 项 | 结果 |
+|---|---|
+| 逐 op dump：3 帧 × 3 支 × 1/4 核 = 18 组（每支 74 文件，共 234 份文件组）vs item70 遗留 dump | 全部逐字节一致（0 diff） |
+| 合并 dets | 6 组全部逐字节一致 |
+| 10 帧端到端 vs item66 基线（基线与 PyTorch 吻合） | 逐字节一致 |
+| 22 帧序列 reuse=0/1 × 1/4 核 vs 旧实现同模式 | 逐帧逐字节一致，无 Fault |
+| nn_com 单测 / 整网 | 301/301、137/137 PASS |
+| trk_contract / api 测试 | rc=0 |
+| trk_model_runtime_test（gt548_normal 1..4 核） | fail=0 |
+| trk_sparse_runtime_test / quant / parity（带包参数直调） | 与改造前同表现（见 7.5） |
+
+### 7.4 内存与时延实测（bench 100 iter `ru_maxrss`，MiB=B/1048576）
+
+| 口径 | reuse=0 | reuse=1（合并池） | 改造前 reuse=1（两块） |
+|---|---:|---:|---:|
+| bench c1 | 13.05 | **6.26** | 6.05 |
+| bench c4 | 12.86 | **6.22** | 6.87 |
+
+- 合并前（两次分配）：激活块 `(64+actBytes+64) + 阶段块 stageBytes` ≈ 1.58 MiB；合并后一块 `64+align64(actBytes)+stageBytes+64` ≈ 1.58 MiB——静态尺寸基本持平（省一次分配开销与对齐缝隙），池深模拟 vs 实测一致：模拟 `64+align64(1.35)+0.227+64 ≈ 1.58 MiB`，实测 reuse=1 总 RSS 6.26 MiB 与改造前 6.05 差 ≈0.2 MiB，属帧级 RSS 噪声（同进程 c1 两模式差值 6.8 MiB 与改造前一致）。
+- 池深口径核对：三支共享 ctx → stageBytes 相同 → `max(激活_b + 阶段) = maxAct + stageBytes`，与"取三支各自(激活+阶段)总量最大者"等价。
+- 时延：84.9–85.1 ms/帧（c1 100 iter），与改造前 85.3–85.6 同量级，无回退；reuse=0/1 一致（串行同路径）。
+
+### 7.5 边界（如实）
+
+1. `trk_model_pack_test`/`trk_postprocess_test`/`trk_model_runtime_test`/`trk_sparse_runtime_test`/`quant`/`parity` 需带包目录参数运行；无参数时 rc=2（argc 检查），`trk_postprocess_test model/gt548_normal` 在**未改造基线上同样** SIGSEGV（139）、`trk_sparse_runtime_test` 同样 rc=2——均为既有现象，与合并池无关；runtime 带参 1..4 核 fail=0。
+2. 尾 canary 从"激活区尾"移到"物理池尾"：激活区越界若未越过阶段区则不再触发 canary（防护边界外移 64B+stageBytes）；阶段区越界与池外越界仍被捕获。数值路径零改动，对拍全绿证明无行为影响。
+
+## 8. 复现命令
 
 ```bash
 cd tracker/c && make ARCH=x86_64 ATTN_MAX_M=512 -j4   # (先 make -C tracker/nn_com)
-# 逐位对拍矩阵 (3 帧 × 3 支 × 1/4 核, 新布局 vs 旧 dump)
-bash .tmp/2026-12-14/item71-pool/../item71-pool/bitwise.sh   # 脚本在 /c/tmp/item71pool 亦同步
-# 端到端 10 帧 + 22 帧序列 + 内存
-bash /mnt/c/tmp/item71pool/e2e.sh
-bash /mnt/c/tmp/item71pool/seq.sh
-bash /mnt/c/tmp/item71pool/mem.sh
+# 逐位对拍矩阵 (3 帧 × 3 支 × 1/4 核, 新布局 vs 旧 dump) + 端到端 + 序列 + 内存 (合并池回归)
+bash /mnt/c/tmp/item71pool/bw2.sh
+bash /mnt/c/tmp/item71pool/e2e2.sh
+bash /mnt/c/tmp/item71pool/mem2.sh
 # liveness 模拟器
 python3 .tmp/2026-12-14/item71-pool/liveness.py .tmp/2026-12-13/item66-pytorch-vs-c/fp32 near,middle,far
 ```
