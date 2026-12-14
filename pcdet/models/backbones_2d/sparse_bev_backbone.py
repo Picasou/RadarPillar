@@ -126,6 +126,26 @@ class SparseBaseBEVBackbone(nn.Module):
         return torch.zeros(batch_size, self.num_bev_features, h // 2, w // 2,
                            dtype=ref.dtype, device=ref.device)
 
+    def _safe_sparse_blocks(self, n_pillars):
+        """
+        极端稀疏帧守卫: 该支 pillar 数 <2 时稀疏段 BN1d 以 eval 模式跑(train 态统计需 >1 值,
+        否则 ValueError 崩); 跑完立即恢复原 training 态, running stats 不被 eval 路径更新,
+        输出用 running stats 归一化, 单 pillar 帧不崩也不污染统计.
+        """
+        ctx = None
+        if self.training and n_pillars < 2:
+            ctx = []
+            for m in self.modules():
+                if isinstance(m, nn.modules.batchnorm._BatchNorm):
+                    ctx.append((m, m.training))
+                    m.eval()
+        return ctx
+
+    def _restore_bn(self, ctx):
+        if ctx:
+            for m, was_training in ctx:
+                m.train(was_training)
+
     def forward(self, data_dict):
         """
         pillar 稀疏特征 → 前 N block 稀疏 → dense() → 剩余 block/deblock → spatial_features_2d
@@ -143,10 +163,15 @@ class SparseBaseBEVBackbone(nn.Module):
         indices = torch.cat([coords[:, 0:1], coords[:, 2:4]], dim=1).int()  # (batch, y, x), z 恒 0
         x = spconv.SparseConvTensor(
             features=features, indices=indices, spatial_shape=[h, w], batch_size=batch_size)
-        stage_outputs = []
-        for block in self.sparse_blocks:
-            x = block(x)
-            stage_outputs.append(x.dense())
+        # BN 守卫: 该支仅 1 pillar 时 train 态 BN1d 统计崩(先例: gt548 far 支 N=1 帧两连崩)
+        bn_ctx = self._safe_sparse_blocks(features.shape[0])
+        try:
+            stage_outputs = []
+            for block in self.sparse_blocks:
+                x = block(x)
+                stage_outputs.append(x.dense())
+        finally:
+            self._restore_bn(bn_ctx)
         data_dict['spatial_features_2d'] = self._dense_tail(stage_outputs)
         return data_dict
 
@@ -196,8 +221,17 @@ class SparseBaseBEVBackbone(nn.Module):
                     for b in range(nb):
                         n_b = sum(counts[b * batch_size:(b + 1) * batch_size])
                         part = x.features[lo:lo + n_b]
-                        # 空支(该画布无 pillar): 跳过 BN, 否则 train 模式样本数不足报错
-                        parts.append(bns_per_branch[blk_i][b][bn_idx](part) if n_b > 0 else part)
+                        # 空支/单 pillar 支: 跳过 BN 或走 eval(N<2 时 train 态统计崩, 同串行守卫口径)
+                        bn = bns_per_branch[blk_i][b][bn_idx]
+                        if n_b > 1:
+                            parts.append(bn(part))
+                        elif n_b == 1:
+                            was_training = bn.training
+                            bn.eval()
+                            parts.append(bn(part))
+                            bn.train(was_training)
+                        else:
+                            parts.append(part)
                         lo += n_b
                     x = spconv.SparseConvTensor(torch.cat(parts, 0), x.indices, x.spatial_shape,
                                                 x.batch_size, x.indice_dict)
