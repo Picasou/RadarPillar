@@ -126,25 +126,33 @@ class SparseBaseBEVBackbone(nn.Module):
         return torch.zeros(batch_size, self.num_bev_features, h // 2, w // 2,
                            dtype=ref.dtype, device=ref.device)
 
-    def _safe_sparse_blocks(self, n_pillars):
+    def _bn_forward_guarded(self, bn, feats):
         """
-        极端稀疏帧守卫: 该支 pillar 数 <2 时稀疏段 BN1d 以 eval 模式跑(train 态统计需 >1 值,
-        否则 ValueError 崩); 跑完立即恢复原 training 态, running stats 不被 eval 路径更新,
-        输出用 running stats 归一化, 单 pillar 帧不崩也不污染统计.
+        单行输入 BN 守卫: train 态 BN1d 统计需 >1 值, 输入 1 行即崩
+        (先例: 同格多 pillar 经 stride conv 合并为 1 行, 或整支仅 1 pillar).
+        行数 <2 时临时切 eval 用 running stats 归一化, 跑完立即恢复, 不污染统计.
         """
-        ctx = None
-        if self.training and n_pillars < 2:
-            ctx = []
-            for m in self.modules():
-                if isinstance(m, nn.modules.batchnorm._BatchNorm):
-                    ctx.append((m, m.training))
-                    m.eval()
-        return ctx
+        if bn.training and feats.shape[0] < 2:
+            bn.eval()
+            out = bn(feats)
+            bn.train()
+            return out
+        return bn(feats)
 
-    def _restore_bn(self, ctx):
-        if ctx:
-            for m, was_training in ctx:
-                m.train(was_training)
+    def _run_sparse_block(self, block, x):
+        """
+        逐层执行稀疏 block, BN 层替换为带行数守卫的版本.
+        不用整段 eval: 输入 N>=2 时正常层仍走 train 统计, 只有实际 1 行的 BN 降级.
+        """
+        for layer in block:
+            if isinstance(layer, nn.modules.batchnorm._BatchNorm):
+                x = x.replace_feature(self._bn_forward_guarded(layer, x.features))
+            elif isinstance(layer, nn.ReLU):
+                # SparseSequential 内 ReLU 作用于 features (spconv.SparseReLU 同语义)
+                x = x.replace_feature(torch.relu(x.features))
+            else:
+                x = layer(x)
+        return x
 
     def forward(self, data_dict):
         """
@@ -163,15 +171,12 @@ class SparseBaseBEVBackbone(nn.Module):
         indices = torch.cat([coords[:, 0:1], coords[:, 2:4]], dim=1).int()  # (batch, y, x), z 恒 0
         x = spconv.SparseConvTensor(
             features=features, indices=indices, spatial_shape=[h, w], batch_size=batch_size)
-        # BN 守卫: 该支仅 1 pillar 时 train 态 BN1d 统计崩(先例: gt548 far 支 N=1 帧两连崩)
-        bn_ctx = self._safe_sparse_blocks(features.shape[0])
-        try:
-            stage_outputs = []
-            for block in self.sparse_blocks:
-                x = block(x)
-                stage_outputs.append(x.dense())
-        finally:
-            self._restore_bn(bn_ctx)
+        stage_outputs = []
+        for block in self.sparse_blocks:
+            # 逐层执行 + BN 行数守卫: stride conv 可把 N>=2 合并为 1 行(同格多 pillar),
+            # 仅按输入行数整段切 eval 不够(先例: gt548 ep82 仍崩, 铁证 N=2→1 中途态)
+            x = self._run_sparse_block(block, x)
+            stage_outputs.append(x.dense())
         data_dict['spatial_features_2d'] = self._dense_tail(stage_outputs)
         return data_dict
 
@@ -226,10 +231,7 @@ class SparseBaseBEVBackbone(nn.Module):
                         if n_b > 1:
                             parts.append(bn(part))
                         elif n_b == 1:
-                            was_training = bn.training
-                            bn.eval()
-                            parts.append(bn(part))
-                            bn.train(was_training)
+                            parts.append(self._bn_forward_guarded(bn, part))
                         else:
                             parts.append(part)
                         lo += n_b
