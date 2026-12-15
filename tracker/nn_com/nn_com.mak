@@ -89,6 +89,7 @@ NNC_SOURCES = \
     src/ref/nnc_quant_ops.c \
     src/ref/nnc_gemm_quant.c \
     src/ref/nnc_conv2d_quant.c \
+    src/ref/nnc_sparse_quant.c \
     src/ref/nnc_net_run.c \
     src/ref/nnc_workspace.c \
     src/ref/nnc_stage.c \

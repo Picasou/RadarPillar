@@ -95,7 +95,7 @@ class QuantKernelTest(unittest.TestCase):
         subprocess.run(cmd,check=True)
         lib = ct.CDLL(str(libpath))
         class Param(ct.Structure):
-            _fields_=[('cin',ct.c_uint32),('cout',ct.c_uint32),('h',ct.c_uint32),('w',ct.c_uint32),('k',ct.c_uint32),('stride',ct.c_uint32),('pad',ct.c_uint32),('transposed',ct.c_uint32),('signedInput',ct.c_uint32),('zeroPoint',ct.c_int32),('outZeroPoint',ct.c_int32),('relu',ct.c_uint32),('weight',ct.c_void_p),('bias',ct.c_void_p),('multiplier',ct.c_void_p),('shift',ct.c_void_p)]
+            _fields_=[('cin',ct.c_uint32),('cout',ct.c_uint32),('h',ct.c_uint32),('w',ct.c_uint32),('k',ct.c_uint32),('stride',ct.c_uint32),('pad',ct.c_uint32),('transposed',ct.c_uint32),('signedInput',ct.c_uint32),('zeroPoint',ct.c_int32),('outZeroPoint',ct.c_int32),('relu',ct.c_uint32),('weight',ct.c_void_p),('bias',ct.c_void_p),('multiplier',ct.c_void_p),('shift',ct.c_void_p),('dtype',ct.c_uint32)]
         lib.nnc_qworkspace_bytes.argtypes=[ct.c_uint32,ct.c_uint32,ct.c_uint32]
         lib.nnc_qworkspace_bytes.restype=ct.c_size_t
         lib.nnc_qconv_run.argtypes=[ct.POINTER(Param),ct.c_void_p,ct.c_void_p,ct.c_void_p,ct.c_size_t,ct.c_uint32,ct.c_uint32,ct.c_uint32,ct.c_uint32,ct.c_uint32]
@@ -110,7 +110,7 @@ class QuantKernelTest(unittest.TestCase):
                     r=np.full(7,25,dtype=np.uint32)
                     acc=quant_ref.integer_conv(torch.from_numpy(x),torch.from_numpy(w),torch.from_numpy(b),zp,stride=2,pad=0 if transposed else 1,transposed=bool(transposed))
                     expected=quant_ref.requantize_tensor(acc,m.tolist(),r.tolist(),129).numpy()
-                    p=Param(3,7,4,5,2 if transposed else 3,2,0 if transposed else 1,transposed,signed,zp,129,0,w.ctypes.data,b.ctypes.data,m.ctypes.data,r.ctypes.data)
+                    p=Param(3,7,4,5,2 if transposed else 3,2,0 if transposed else 1,transposed,signed,zp,129,0,w.ctypes.data,b.ctypes.data,m.ctypes.data,r.ctypes.data,0)
                     for tn,to,tk in [(1,1,1),(7,3,5),(16,8,32)]:
                         size=lib.nnc_qworkspace_bytes(tn,to,tk)
                         for cores in [1,2,3,4]:

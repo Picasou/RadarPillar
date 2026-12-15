@@ -76,7 +76,7 @@ TRK_OBJECTS = $(addprefix $(OBJ_DIR)/, $(TRK_SOURCES:.c=.o))
 ###################################################################################
 # 构建
 ###################################################################################
-all: $(TRK_LIB) $(TRK_MAIN) $(TRK_TEST) $(TRK_APITST) $(BUILD_DIR)/trk_model_pack_test $(BUILD_DIR)/trk_model_parity_test $(BUILD_DIR)/trk_postprocess_test $(BUILD_DIR)/trk_model_runtime_test $(BUILD_DIR)/trk_sparse_runtime_test $(BUILD_DIR)/trk_replay_pillars $(BUILD_DIR)/trk_model_quant_test $(BUILD_DIR)/trk_three_branch_run $(BUILD_DIR)/trk_three_branch_bench
+all: $(TRK_LIB) $(TRK_MAIN) $(TRK_TEST) $(TRK_APITST) $(BUILD_DIR)/trk_model_pack_test $(BUILD_DIR)/trk_model_parity_test $(BUILD_DIR)/trk_postprocess_test $(BUILD_DIR)/trk_model_runtime_test $(BUILD_DIR)/trk_sparse_runtime_test $(BUILD_DIR)/trk_replay_pillars $(BUILD_DIR)/trk_model_quant_test $(BUILD_DIR)/trk_int_sparse_test $(BUILD_DIR)/trk_three_branch_run $(BUILD_DIR)/trk_three_branch_bench
 
 $(BUILD_DIR)/trk_three_branch_run: $(OBJ_DIR)/test/trk_three_branch_run.o $(TRK_LIB) $(NNC_LIB)
 	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
@@ -85,6 +85,9 @@ $(BUILD_DIR)/trk_three_branch_bench: $(OBJ_DIR)/test/trk_three_branch_bench.o $(
 	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
 
 $(BUILD_DIR)/trk_model_quant_test: $(OBJ_DIR)/test/trk_model_quant_test.o $(TRK_LIB) $(NNC_LIB)
+	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
+
+$(BUILD_DIR)/trk_int_sparse_test: $(OBJ_DIR)/test/trk_int_sparse_test.o $(TRK_LIB) $(NNC_LIB)
 	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
 
 $(BUILD_DIR)/trk_replay_pillars: $(OBJ_DIR)/test/trk_replay_pillars.o $(TRK_LIB) $(NNC_LIB)
@@ -99,7 +102,7 @@ $(BUILD_DIR)/trk_postprocess_test: $(OBJ_DIR)/test/trk_postprocess_test.o $(TRK_
 $(BUILD_DIR)/trk_model_runtime_test: $(OBJ_DIR)/test/trk_model_runtime_test.o $(TRK_LIB) $(NNC_LIB)
 	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread
 
-$(TRK_OBJECTS) $(OBJ_DIR)/src/trk_main.o $(OBJ_DIR)/test/trk_api_test.o $(OBJ_DIR)/test/trk_model_parity_test.o $(OBJ_DIR)/test/trk_model_pack_test.o $(OBJ_DIR)/test/trk_postprocess_test.o $(OBJ_DIR)/test/trk_model_runtime_test.o $(OBJ_DIR)/test/trk_sparse_runtime_test.o $(OBJ_DIR)/test/trk_replay_pillars.o $(OBJ_DIR)/test/trk_model_quant_test.o $(OBJ_DIR)/test/trk_three_branch_run.o $(OBJ_DIR)/test/trk_three_branch_bench.o: $(wildcard inc/*.h) $(wildcard ../nn_com/include/*.h)
+$(TRK_OBJECTS) $(OBJ_DIR)/src/trk_main.o $(OBJ_DIR)/test/trk_api_test.o $(OBJ_DIR)/test/trk_model_parity_test.o $(OBJ_DIR)/test/trk_model_pack_test.o $(OBJ_DIR)/test/trk_postprocess_test.o $(OBJ_DIR)/test/trk_model_runtime_test.o $(OBJ_DIR)/test/trk_sparse_runtime_test.o $(OBJ_DIR)/test/trk_replay_pillars.o $(OBJ_DIR)/test/trk_model_quant_test.o $(OBJ_DIR)/test/trk_int_sparse_test.o $(OBJ_DIR)/test/trk_three_branch_run.o $(OBJ_DIR)/test/trk_three_branch_bench.o: $(wildcard inc/*.h) $(wildcard ../nn_com/include/*.h)
 
 $(BUILD_DIR)/trk_model_pack_test: $(OBJ_DIR)/test/trk_model_pack_test.o $(TRK_LIB) $(NNC_LIB)
 	@$(CC) $(ARCH_LDFLAGS) $^ -o $@ -lm -pthread

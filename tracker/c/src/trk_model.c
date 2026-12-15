@@ -64,7 +64,7 @@ static u32_t mdlAlign64(u32_t v)
     return (v + (MDL_CANARY_LEN - 1u)) & ~(MDL_CANARY_LEN - 1u);
 }
 
-// seg2 的 off 是字节偏移, v1 的 seg.off 是 f32 元素偏移
+// seg2 的 off 是字节偏移, v1 的 f32 seg.off 是 f32 元素偏移
 static const f32_t* mdlSeg(const Trk_ModelPack_t* pk, u32_t id, u32_t want)
 {
     if ((id >= pk->nSegs) || (pk->segs[id].cnt != want))
@@ -76,6 +76,34 @@ static const f32_t* mdlSeg(const Trk_ModelPack_t* pk, u32_t id, u32_t want)
         return (const f32_t*)(const void*)((const u8_t*)pk->weights + pk->segs[id].off);
     }
     return &pk->weights[pk->segs[id].off];
+}
+
+// 量化段 (v1 qseg / v2 seg2): off 均为字节偏移, dtype 为 2=s8/3=s32/4=u32
+static const void* mdlQSeg(const Trk_ModelPack_t* pk, u32_t id, u32_t dtype, u32_t want)
+{
+    if ((id >= pk->nSegs) || (pk->segs[id].dtype != dtype) || (pk->segs[id].cnt != want))
+    {
+        return NULL;
+    }
+    return (const void*)((const u8_t*)pk->weights + pk->segs[id].off);
+}
+
+// 扩展包单 buf 元素字节数: u8/s8=1, u16/s16 与坐标 u16=2, f32=4
+static u32_t mdlTensorElem(const Trk_ModelPack_t* pk, u32_t i)
+{
+    if (!pk->extended)
+    {
+        return 4u;
+    }
+    if (pk->tensors[i].u16)
+    {
+        return 2u;
+    }
+    if (pk->tensors[i].dtype == 1u)
+    {
+        return (pk->tensors[i].qtype >= 2u) ? 2u : 1u;
+    }
+    return 4u;
 }
 
 // 段存在性与元素数检查 (dtype 已由 pkValidateV2 逐层校验)
@@ -135,6 +163,10 @@ static u8_t mdlBindParams(MdlInst_t* m)
         p->prepad = l->prepad;
         p->pad = l->pad;
         p->relu = l->relu;
+        if (pk->quant[i].present)
+        {
+            continue;   // 量化层由 mdlBindQuant 绑 s8/s32/定点参数, 不按 f32 解释 qseg
+        }
         p->w = mdlSeg(pk, l->wSeg, l->cin * l->cout * l->k * l->k);
         p->b = mdlSeg(pk, l->bSeg, l->cout);
         if (!p->w || !p->b)
@@ -155,7 +187,7 @@ static u8_t mdlBindParams(MdlInst_t* m)
         p->pad = s->pad;
         p->relu = (u8_t)s->relu;
         p->subm = (u8_t)s->subm;
-        if (s->op <= TRK_OP_SPARSE_STRIDED)
+        if ((s->op <= TRK_OP_SPARSE_STRIDED) && !s->hasQ)
         {
             p->wgt = mdlSeg(pk, s->wSeg, s->cin * s->cout * 9u);
             p->bias = mdlSeg(pk, s->bSeg, s->cout);
@@ -234,6 +266,83 @@ static u8_t mdlBindQuant(MdlInst_t* m)
 
     if (pk->version != 2u)
     {
+        // v1 扩展包量化: 逐层 qlayer + slayer_q 参数绑定 (dtype 取 NNC_QDType_t)
+        for (i = 0u; i < pk->nLayers; i++)
+        {
+            const Trk_LayerDesc_t* l = &pk->layers[i];
+            const Trk_QuantLayer_t* q = &pk->quant[i];
+            const Trk_TensorDesc_t* ti = &pk->tensors[l->bufIn];
+            const Trk_TensorDesc_t* to = &pk->tensors[l->bufOut];
+            Nnc_QConvParam_t* p = &ctx->param.qconv[i];
+
+            if (!q->present)
+            {
+                continue;
+            }
+            if (!ti->present || !to->present || (ti->dtype != 1u) || (to->dtype != 1u) ||
+                (ti->qtype != to->qtype) || (ti->qtype > 3u) ||
+                !mdlQSeg(pk, l->wSeg, 2u, l->cin * l->cout * l->k * l->k) ||
+                !mdlQSeg(pk, l->bSeg, 3u, l->cout) ||
+                !mdlQSeg(pk, q->multiplier, 3u, l->cout) ||
+                !mdlQSeg(pk, q->shift, 4u, l->cout) || !mdlSegN(pk, q->scales, l->cout))
+            {
+                return FALSE;
+            }
+            memset(p, 0, sizeof(*p));
+            p->cin = l->cin;
+            p->cout = l->cout;
+            p->h = ti->h;
+            p->w = ti->w;
+            p->k = l->k;
+            p->stride = l->s;
+            p->pad = l->pad;
+            p->transposed = (u32_t)(l->op == TRK_OP_CONVTRANSPOSE2D);
+            p->signedInput = 0u;
+            p->dtype = ti->qtype;
+            p->zeroPoint = (s32_t)ti->zeroPoint;
+            p->outZeroPoint = (s32_t)to->zeroPoint;
+            p->relu = l->relu;
+            p->weight = (const int8_t*)mdlQSeg(pk, l->wSeg, 2u, l->cin * l->cout * l->k * l->k);
+            p->bias = (const int32_t*)mdlQSeg(pk, l->bSeg, 3u, l->cout);
+            p->multiplier = (const int32_t*)mdlQSeg(pk, q->multiplier, 3u, l->cout);
+            p->shift = (const uint32_t*)mdlQSeg(pk, q->shift, 4u, l->cout);
+        }
+        for (i = 0u; i < pk->nSparse; i++)
+        {
+            const Trk_SparseDesc_t* s = &pk->sparse[i];
+            Nnc_QSparseParam_t* p = &ctx->param.qsparse[i];
+
+            if (!s->hasQ)
+            {
+                continue;
+            }
+            if ((s->qtype > 3u) || (s->bufIn >= TRK_PACK_MAX_BUFS) ||
+                (s->bufOut >= TRK_PACK_MAX_BUFS) ||
+                !mdlQSeg(pk, s->wSeg, 2u, s->cin * s->cout * 9u) ||
+                !mdlQSeg(pk, s->bSeg, 3u, s->cout) ||
+                !mdlQSeg(pk, s->multSeg, 3u, s->cout) ||
+                !mdlQSeg(pk, s->shiftSeg, 4u, s->cout) || !mdlSegN(pk, s->scalesSeg, s->cout))
+            {
+                return FALSE;
+            }
+            memset(p, 0, sizeof(*p));
+            p->cin = s->cin;
+            p->cout = s->cout;
+            p->h = s->gridH;
+            p->w = s->gridW;
+            p->k = s->k;
+            p->s = s->s;
+            p->pad = s->pad;
+            p->relu = (u8_t)s->relu;
+            p->subm = (u8_t)s->subm;
+            p->dtype = s->qtype;
+            p->zeroPoint = (s32_t)pk->tensors[s->bufIn].zeroPoint;
+            p->outZeroPoint = (s32_t)pk->tensors[s->bufOut].zeroPoint;
+            p->wgt = (const int8_t*)mdlQSeg(pk, s->wSeg, 2u, s->cin * s->cout * 9u);
+            p->bias = (const int32_t*)mdlQSeg(pk, s->bSeg, 3u, s->cout);
+            p->multiplier = (const int32_t*)mdlQSeg(pk, s->multSeg, 3u, s->cout);
+            p->shift = (const uint32_t*)mdlQSeg(pk, s->shiftSeg, 4u, s->cout);
+        }
         return TRUE;
     }
     for (i = 0u; i < pk->nLayers; i++)
@@ -264,6 +373,7 @@ static u8_t mdlBindQuant(MdlInst_t* m)
         p->pad = l->pad;
         p->transposed = (u32_t)(l->op == TRK_OP_CONVTRANSPOSE2D);
         p->signedInput = 0u;
+        p->dtype = nnc_tensor_qtype(ti->dtype);
         p->zeroPoint = (s32_t)ti->zeroPoint;
         p->outZeroPoint = (s32_t)to->zeroPoint;
         p->relu = l->relu;
@@ -342,7 +452,13 @@ static void mdlReset(MdlInst_t* m)
         // 复用模式下 ctx 可能刚跑过其它支或 v2 支, dtype/scale/zp 必须显式复位
         b->dtype = NNC_DTYPE_F32;
         b->scale = 1.f;
-        b->zeroPoint = 0u;
+        b->zeroPoint = 0;
+        if (pk->extended && (pk->tensors[i].dtype == 1u))
+        {
+            b->dtype = nnc_qtype_tensor(pk->tensors[i].qtype);
+            memcpy(&b->scale, &pk->tensors[i].scaleBits, sizeof(b->scale));
+            b->zeroPoint = (s32_t)pk->tensors[i].zeroPoint;
+        }
         // 尺寸探测阶段 owned[] 尚未切分 (NULL): 不写常量, 绑定完成后再写
         if (pk->cinits[i].present && (m->owned[i] != NULL))
         {
@@ -414,35 +530,57 @@ static u8_t mdlBindCtx(MdlInst_t* m)
     {
         return FALSE;
     }
-    if (pk->version == 2u)
+    if ((pk->version == 2u) || pk->extended)
     {
         // 量化 tile 计划随 pack 变化: 复用 ctx 时必须逐支重设, 否则工作区尺寸/切块错配
         f64_t v;
-        u32_t pos, ch, red;
+        u32_t pos, ch, red, hasQ = 0u;
 
-        if (!Trk_ModelPackGet(pk, "qws_positions", 0u, &v))
+        if (pk->version == 2u)
         {
-            return FALSE;
+            hasQ = 1u;
         }
-        pos = (u32_t)v;
-        if (!Trk_ModelPackGet(pk, "qws_channels", 0u, &v))
+        else
         {
-            return FALSE;
+            for (i = 0u; i < pk->nLayers; i++)
+            {
+                if (pk->quant[i].present)
+                {
+                    hasQ = 1u;
+                    break;
+                }
+            }
         }
-        ch = (u32_t)v;
-        if (!Trk_ModelPackGet(pk, "qws_reduction", 0u, &v))
+        if (hasQ != 0u)
         {
-            return FALSE;
+            if (!Trk_ModelPackGet(pk, "qws_positions", 0u, &v))
+            {
+                return FALSE;
+            }
+            pos = (u32_t)v;
+            if (!Trk_ModelPackGet(pk, "qws_channels", 0u, &v))
+            {
+                return FALSE;
+            }
+            ch = (u32_t)v;
+            if (!Trk_ModelPackGet(pk, "qws_reduction", 0u, &v))
+            {
+                return FALSE;
+            }
+            red = (u32_t)v;
+            ctx->ws.capacity = nnc_qworkspace_bytes(pos, ch, red);
+            if (!ctx->ws.capacity)
+            {
+                return FALSE;
+            }
+            ctx->ws.positions = pos;
+            ctx->ws.channels = ch;
+            ctx->ws.reduction = red;
         }
-        red = (u32_t)v;
-        ctx->ws.capacity = nnc_qworkspace_bytes(pos, ch, red);
-        if (!ctx->ws.capacity)
+        else
         {
-            return FALSE;
+            ctx->ws.capacity = 0u;
         }
-        ctx->ws.positions = pos;
-        ctx->ws.channels = ch;
-        ctx->ws.reduction = red;
     }
     mdlReset(m);
     return TRUE;
@@ -509,10 +647,10 @@ static void mdlLiveness(const Trk_ModelPack_t* pk, Mdl_Live_t* lv)
     }
     for (i = 0u; i < NNC_NUM_BUF; i++)
     {
-        if (pk->input[i])
+        if (pk->input[i] || pk->cinits[i].present)
         {
             lv->isInput[i] = 1u;
-            lv->born[i] = 0u;   // 帧输入在 op0 之前已存在
+            lv->born[i] = 0u;   // 帧输入/常量坐标初值在 op0 之前已存在, 不得与活跃 buf 折叠
         }
     }
     for (i = 0u; i < pk->nOps; i++)
@@ -572,7 +710,7 @@ static u8_t mdlActPlan(const MdlInst_t* m, u32_t* actBytes, u32_t off[NNC_NUM_BU
     for (i = 0u; i < NNC_NUM_BUF; i++)
     {
         u32_t cap = pk->extended ? pk->tensors[i].cap : mdlCapOf(m, i);
-        u32_t elem = (pk->extended && pk->tensors[i].u16) ? 2u : 4u;
+        u32_t elem = mdlTensorElem(pk, i);
         u32_t bytes;
         u32_t cand[NNC_NUM_BUF + 1u];
         u32_t nCand = 0u;
@@ -1002,7 +1140,7 @@ static u8_t mdlExec(MdlInst_t* m, const Nnc_Tensor_t* inputs, u32_t count)
             Nnc_Tensor_t* dst = &ctx->buf[i];
             const Nnc_Tensor_t* src = &inputs[k++];
             u64_t n;
-            u32_t elem = (pk->extended && pk->tensors[i].u16) ? 2u : 4u;
+            u32_t elem = mdlTensorElem(pk, i);
             if ((src->c > 65535u) || (src->h > 65535u) || (src->w > 65535u))
             {
                 goto bad;

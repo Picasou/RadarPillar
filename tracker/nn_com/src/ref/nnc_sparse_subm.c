@@ -4,9 +4,11 @@
 // sparse_subm: SubM 3×3 与 stride 2 共用的 gather → GEMM → scatter-add
 
 /*____________________ function _____________________*/
-// 输出格并集 → 规范序 outCoords; aarch64 的 sparse_*_neon 复用本函数, 保证坐标逐位一致
-u8_t nnc_sparse_out_coords(Nnc_Ctx_t* ctx, const Nnc_SparseConvParam_t* p, u32_t hout,
-                           u32_t wout, u16_t* outCoords, u32_t outCap, u32_t* numOut)
+// 输出格并集 → 规范序 outCoords (形状无关版): 参数直给, 供 f32 与整型稀疏核共用,
+// 保证两版坐标逐位一致. 依赖调用方已填好的 ctx->sparseMapIn; 借 ctx->sparseMapOut 作格图
+u8_t nnc_sparse_out_coords_shape(Nnc_Ctx_t* ctx, u32_t h, u32_t w, u32_t k, u32_t s,
+                                 u32_t pad, u32_t hout, u32_t wout, u16_t* outCoords,
+                                 u32_t outCap, u32_t* numOut)
 {
     u16_t* mapOut = ctx->sparseMapOut;
     u32_t outCells = hout * wout;
@@ -17,20 +19,20 @@ u8_t nnc_sparse_out_coords(Nnc_Ctx_t* ctx, const Nnc_SparseConvParam_t* p, u32_t
     u32_t nout;
 
     memset(mapOut, 0xFF, sizeof(u16_t) * outCells);
-    for (cell = 0u; cell < (p->h * p->w); cell++)
+    for (cell = 0u; cell < (h * w); cell++)
     {
         if (ctx->sparseMapIn[cell] == NNC_SPARSE_EMPTY)
         {
             continue;
         }
-        for (kv = 0u; kv < (p->k * p->k); kv++)
+        for (kv = 0u; kv < (k * k); kv++)
         {
             u32_t ox;
             u32_t oy;
 
-            ky = kv / p->k;
-            kx = kv % p->k;
-            if (nnc_sparse_target(cell % p->w, cell / p->w, ky, kx, p->s, p->pad,
+            ky = kv / k;
+            kx = kv % k;
+            if (nnc_sparse_target(cell % w, cell / w, ky, kx, s, pad,
                                   hout, wout, &ox, &oy) == TRUE)
             {
                 mapOut[oy * wout + ox] = 0u;
@@ -56,6 +58,14 @@ u8_t nnc_sparse_out_coords(Nnc_Ctx_t* ctx, const Nnc_SparseConvParam_t* p, u32_t
     }
     *numOut = nout;
     return TRUE;
+}
+
+// 输出格并集 → 规范序 outCoords; aarch64 的 sparse_*_neon 复用本函数, 保证坐标逐位一致
+u8_t nnc_sparse_out_coords(Nnc_Ctx_t* ctx, const Nnc_SparseConvParam_t* p, u32_t hout,
+                           u32_t wout, u16_t* outCoords, u32_t outCap, u32_t* numOut)
+{
+    return nnc_sparse_out_coords_shape(ctx, p->h, p->w, p->k, p->s, p->pad, hout, wout,
+                                       outCoords, outCap, numOut);
 }
 
 /*____________________ interface ______________________*/

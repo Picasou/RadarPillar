@@ -41,12 +41,59 @@ typedef enum
 } Nnc_OpId_t;
 
 /*____________________ struct _________________________*/
-// 量化 tensor 的存储类型; 非 0 时 cap 为字节容量, 同一物理 buffer 可先后承载不同 dtype
+// 量化 tensor 的存储类型: 0=f32; 量化档 {u8,s8,u16,s16} 由同一枚举表达宽度与符号性
 typedef enum
 {
     NNC_DTYPE_F32 = 0,
-    NNC_DTYPE_U8
+    NNC_DTYPE_U8 = 1,
+    NNC_DTYPE_S8 = 2,
+    NNC_DTYPE_U16 = 3,
+    NNC_DTYPE_S16 = 4
 } Nnc_Dtype_t;
+
+// 张量 dtype ↔ Nnc_QDType_t 映射与量化判定
+static inline int nnc_dtype_is_quant(uint32_t dtype)
+{
+    return (dtype != (uint32_t)NNC_DTYPE_F32) &&
+                   ((dtype == (uint32_t)NNC_DTYPE_U8) || (dtype == (uint32_t)NNC_DTYPE_S8) ||
+                    (dtype == (uint32_t)NNC_DTYPE_U16) || (dtype == (uint32_t)NNC_DTYPE_S16))
+               ? 1
+               : 0;
+}
+
+static inline uint32_t nnc_tensor_qtype(uint32_t dtype)
+{
+    if (dtype == (uint32_t)NNC_DTYPE_S8)
+    {
+        return (uint32_t)NNC_QDTYPE_S8;
+    }
+    if (dtype == (uint32_t)NNC_DTYPE_U16)
+    {
+        return (uint32_t)NNC_QDTYPE_U16;
+    }
+    if (dtype == (uint32_t)NNC_DTYPE_S16)
+    {
+        return (uint32_t)NNC_QDTYPE_S16;
+    }
+    return (uint32_t)NNC_QDTYPE_U8;
+}
+
+static inline uint32_t nnc_qtype_tensor(uint32_t qdtype)
+{
+    if (qdtype == (uint32_t)NNC_QDTYPE_S8)
+    {
+        return (uint32_t)NNC_DTYPE_S8;
+    }
+    if (qdtype == (uint32_t)NNC_QDTYPE_U16)
+    {
+        return (uint32_t)NNC_DTYPE_U16;
+    }
+    if (qdtype == (uint32_t)NNC_QDTYPE_S16)
+    {
+        return (uint32_t)NNC_DTYPE_S16;
+    }
+    return (uint32_t)NNC_DTYPE_U8;
+}
 
 typedef struct
 {
@@ -57,7 +104,7 @@ typedef struct
     u32_t cap;      // data 的元素容量; net_run 回写形状前据此校验, 直调算子时不读
     u32_t dtype;    // Nnc_Dtype_t; 量化路径用, 0 表示沿用 f32 元素语义
     f32_t scale;    // 仅 dtype != 0 时有效: real = scale * (q - zeroPoint)
-    u32_t zeroPoint;
+    s32_t zeroPoint;   // 量化零点 (按 dtype 值域, s8/s16 可为负)
 } Nnc_Tensor_t;
 
 typedef struct
@@ -113,6 +160,28 @@ typedef struct
     const f32_t* wgt;     // (cout,cin,k,k), BN 已折叠; build 不用
     const f32_t* bias;    // cout; build 不用
 } Nnc_SparseParam_t;
+
+// 整型稀疏层参数 (dtype 选 u8/s8/u16/s16 档): 与 Nnc_SparseParam_t 同槽位编号, 输入 dtype
+// 为量化档时 net_run 取用本块; dtype 为激活档 Nnc_QDType_t, 权重恒 s8
+typedef struct
+{
+    u32_t cin;
+    u32_t cout;
+    u32_t h;
+    u32_t w;
+    u32_t k;
+    u32_t s;
+    u32_t pad;
+    u8_t relu;
+    u8_t subm;
+    u32_t dtype;          // Nnc_QDType_t: 0=u8, 1=s8, 2=u16, 3=s16
+    s32_t zeroPoint;      // 输入 zp (来自输入张量)
+    s32_t outZeroPoint;   // 输出 zp (来自输出张量)
+    const int8_t* wgt;    // (cout,cin,k,k) s8
+    const int32_t* bias;  // cout s32
+    const int32_t* multiplier;   // cout 定点乘子
+    const uint32_t* shift;       // cout 定点移位
+} Nnc_QSparseParam_t;
 
 typedef struct
 {
@@ -246,11 +315,12 @@ typedef struct
     Nnc_DecodeParam_t dec[NNC_MAX_DEC_PARAM];
     Nnc_EllipseParam_t ell[NNC_MAX_ELL_PARAM];
     Nnc_SparseParam_t sparse[NNC_MAX_SPARSE_PARAM];
+    Nnc_QSparseParam_t qsparse[NNC_MAX_SPARSE_PARAM];   // 整型稀疏层, 与 sparse 同槽位编号
     Nnc_QConvParam_t qconv[NNC_MAX_CONV_PARAM];   // UINT8 整数卷积, 与 conv 同槽位编号
     Nnc_QConcatParam_t qconcat[NNC_MAX_OPS];      // 量化 Concat, 以 op 序号为槽位
 } Nnc_Params_t;
 
-typedef struct
+typedef struct Nnc_Ctx_s
 {
     Nnc_State_t state;
     u32_t opNum;
@@ -379,12 +449,23 @@ u8_t nnc_sparse_strided_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords
                             u32_t outCap, u32_t* numOut);
 u8_t nnc_sparse_out_coords(Nnc_Ctx_t* ctx, const Nnc_SparseConvParam_t* p, u32_t hout,
                            u32_t wout, u16_t* outCoords, u32_t outCap, u32_t* numOut);
+// 输出格并集的形状无关版本: 参数直给 (h/w/k/s/pad), 不借 Nnc_SparseConvParam_t,
+// 供整型稀疏核 (nnc_sparse_quant.c) 复用同一坐标算法 (与 f32 版逐位一致)
+u8_t nnc_sparse_out_coords_shape(Nnc_Ctx_t* ctx, u32_t h, u32_t w, u32_t k, u32_t s,
+                                 u32_t pad, u32_t hout, u32_t wout, u16_t* outCoords,
+                                 u32_t outCap, u32_t* numOut);
 
 // nnc_sparse_to_dense.c / nnc_sparse_from_dense.c, 标量基线
 u8_t nnc_sparse_to_dense_ref(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u32_t num,
                              Nnc_Tensor_t* out);
 u8_t nnc_sparse_from_dense_ref(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, const u16_t* coords,
                                u32_t num, f32_t* out);
+
+// nnc_sparse_quant.c / nnc_quant_ops.c, 整型稀疏算子 (u8/u16 档, qtype 选位宽)
+u8_t nnc_sparse_to_dense_quant(Nnc_Ctx_t* ctx, const void* in, const u16_t* coords, u32_t num,
+                               Nnc_Tensor_t* out);
+u8_t nnc_sparse_from_dense_quant(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, const u16_t* coords,
+                                 u32_t num, void* out);
 
 // src/neon 稀疏实现
 u8_t nnc_sparse_conv_neon(Nnc_Ctx_t* ctx, const f32_t* in, const u16_t* coords, u32_t num,

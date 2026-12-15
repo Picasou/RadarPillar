@@ -53,7 +53,7 @@ u8_t nnc_scatter_quant(Nnc_Ctx_t* ctx, const Nnc_Pillar_t* pillars, u32_t num,
 
     (void)ctx;
     if ((pillars == NULL) || (feat == NULL) || (out == NULL) || (out->data == NULL) ||
-        (out->dtype != NNC_DTYPE_U8) || (out->zeroPoint > 255u))
+        (out->dtype != NNC_DTYPE_U8) || (out->zeroPoint < 0) || (out->zeroPoint > 255))
     {
         return FALSE;
     }

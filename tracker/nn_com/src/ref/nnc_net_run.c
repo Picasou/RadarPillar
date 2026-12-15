@@ -32,14 +32,14 @@ static u64_t net_cap(const Nnc_Tensor_t* t)
     return (u64_t)t->c * (u64_t)t->h * (u64_t)t->w;
 }
 
-// 量化整数卷积: 输入 u8, 输出 u8, 只保留当前输入 tile 与 INT32 输出 tile
+// 量化整数卷积: 输入/输出同为量化档 {u8,s8,u16,s16}, 参数 dtype 须与张量档一致
 static u8_t net_qconv(Nnc_Ctx_t* ctx, const Nnc_Tensor_t* in, Nnc_Tensor_t* out, u32_t param,
                       Nnc_Workspace_t* ws)
 {
     const Nnc_QConvParam_t* q = &ctx->param.qconv[param];
 
-    if ((in->dtype != NNC_DTYPE_U8) || (out->dtype != NNC_DTYPE_U8) || (ws->tile == NULL) ||
-        (ws->capacity == 0u))
+    if (!nnc_dtype_is_quant(in->dtype) || (out->dtype != in->dtype) || (ws->tile == NULL) ||
+        (ws->capacity == 0u) || (q->dtype != nnc_tensor_qtype(in->dtype)))
     {
         return FALSE;
     }
@@ -329,7 +329,7 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 out->h = list[0]->h;
                 out->w = list[0]->w;
                 // 量化 Concat: 各输入按离线参数对齐到输出 scale
-                if (out->dtype == NNC_DTYPE_U8)
+                if (nnc_dtype_is_quant(out->dtype))
                 {
                     const Nnc_QConcatParam_t* qc = &ctx->param.qconcat[i];
 
@@ -382,12 +382,14 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 const Nnc_SparseParam_t* sp = &ctx->param.sparse[e->param];
                 u32_t numOut = 0u;
                 Nnc_SparseConvParam_t cp;
+                // 输入为量化档时走整型稀疏核 (f32 路径零改动, 分支互斥)
+                u8_t quant = (u8_t)((in0 != NULL) && nnc_dtype_is_quant(in0->dtype));
 
                 // 特征 (num,C) 用 {c=C,h=num,w=1} 表示; 行数以特征张量为准
-                // out 的容量按 cap (或旧用法下当前形状的元素数) 折算成可容纳的行数
+                // out 的容量按 cap (或旧用法下当前形状的元素数, 均为逻辑元素) 折算成可容纳的行数
                 if ((in0 == NULL) || (out == NULL) || (out->data == NULL) || (in0->w != 1u) ||
                     (in0->h > ctx->sparseRows) ||
-                    ((net_cap(out) / (u64_t)sp->cout) < ctx->sparseRows))
+                    ((net_cap(out) / (u64_t)sp->cout) < (u64_t)ctx->sparseRows))
                 {
                     ok = FALSE;
                     break;
@@ -432,32 +434,73 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                     ok = FALSE;   // 无前序坐标可继承, 或行数与前序层不符
                     break;
                 }
-                cp.cin = sp->cin;
-                cp.cout = sp->cout;
-                cp.h = sp->h;
-                cp.w = sp->w;
-                cp.k = sp->k;
-                cp.s = sp->s;
-                cp.pad = sp->pad;
-                cp.relu = sp->relu;
-                cp.subm = sp->subm;
-                cp.wgt = sp->wgt;
-                cp.bias = sp->bias;
-                // 公共入口做架构分派 (aarch64 NEON / 其余 ref), 并校验 op 与参数块一致
-                if (e->op == NNC_OP_SPARSE_SUBM)
+                if (quant != 0u)
                 {
-                    ok = nnc_sparse_subm(ctx, in0->data,
-                                         ctx->sparseCoordBuf[ctx->sparseSel ^ 1u], in0->h, &cp,
-                                         out->data, ctx->sparseCoordBuf[ctx->sparseSel],
-                                         ctx->sparseRows, &numOut);
+                    // 整型路径: 参数在 qsparse 同槽位, 输入/输出均为同档量化张量
+                    const Nnc_QSparseParam_t* qp = &ctx->param.qsparse[e->param];
+                    Nnc_QConvParam_t cq;
+                    u32_t qdt = nnc_tensor_qtype(in0->dtype);
+
+                    if (!nnc_dtype_is_quant(out->dtype) || (out->dtype != in0->dtype) ||
+                        (qp->wgt == NULL) || (qp->bias == NULL) || (qp->multiplier == NULL) ||
+                        (qp->shift == NULL) || (qp->dtype != qdt) ||
+                        ((e->op == NNC_OP_SPARSE_SUBM) ? (sp->subm != 1u) : (sp->subm != 0u)))
+                    {
+                        ok = FALSE;
+                        break;
+                    }
+                    memset(&cq, 0, sizeof(cq));
+                    cq.cin = qp->cin;
+                    cq.cout = qp->cout;
+                    cq.h = qp->h;
+                    cq.w = qp->w;
+                    cq.k = qp->k;
+                    cq.stride = qp->s;
+                    cq.pad = qp->pad;
+                    cq.relu = qp->relu;
+                    cq.signedInput = 0u;
+                    cq.dtype = qdt;
+                    cq.zeroPoint = in0->zeroPoint;
+                    cq.outZeroPoint = out->zeroPoint;
+                    cq.weight = qp->wgt;
+                    cq.bias = qp->bias;
+                    cq.multiplier = qp->multiplier;
+                    cq.shift = qp->shift;
+                    ok = nnc_qsparse_conv_run(ctx, &cq, in0->data,
+                                              ctx->sparseCoordBuf[ctx->sparseSel ^ 1u],
+                                              in0->h, out->data,
+                                              ctx->sparseCoordBuf[ctx->sparseSel],
+                                              ctx->sparseRows, &numOut, (u32_t)sp->subm);
                 }
                 else
                 {
-                    ok = nnc_sparse_strided(ctx, in0->data,
-                                            ctx->sparseCoordBuf[ctx->sparseSel ^ 1u], in0->h,
-                                            &cp, out->data,
-                                            ctx->sparseCoordBuf[ctx->sparseSel],
-                                            ctx->sparseRows, &numOut);
+                    cp.cin = sp->cin;
+                    cp.cout = sp->cout;
+                    cp.h = sp->h;
+                    cp.w = sp->w;
+                    cp.k = sp->k;
+                    cp.s = sp->s;
+                    cp.pad = sp->pad;
+                    cp.relu = sp->relu;
+                    cp.subm = sp->subm;
+                    cp.wgt = sp->wgt;
+                    cp.bias = sp->bias;
+                    // 公共入口做架构分派 (aarch64 NEON / 其余 ref), 并校验 op 与参数块一致
+                    if (e->op == NNC_OP_SPARSE_SUBM)
+                    {
+                        ok = nnc_sparse_subm(ctx, in0->data,
+                                             ctx->sparseCoordBuf[ctx->sparseSel ^ 1u], in0->h,
+                                             &cp, out->data, ctx->sparseCoordBuf[ctx->sparseSel],
+                                             ctx->sparseRows, &numOut);
+                    }
+                    else
+                    {
+                        ok = nnc_sparse_strided(ctx, in0->data,
+                                                ctx->sparseCoordBuf[ctx->sparseSel ^ 1u], in0->h,
+                                                &cp, out->data,
+                                                ctx->sparseCoordBuf[ctx->sparseSel],
+                                                ctx->sparseRows, &numOut);
+                    }
                 }
                 if (ok != FALSE)
                 {
@@ -477,6 +520,7 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                 const Nnc_SparseParam_t* sp = &ctx->param.sparse[e->param];
                 const u16_t* coords;
                 u32_t num;
+                u8_t quant = (u8_t)((in0 != NULL) && nnc_dtype_is_quant(in0->dtype));
 
                 if ((in0 == NULL) || (out == NULL))
                 {
@@ -514,12 +558,14 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                     // 参数未填 (旧直调用法) 时沿用调用方预置的 out->h/w. 容量按最终画布校验, c 回写.
                     // 坐标链保留: spconv 的 dense() 是纯视图, 稀疏主干可在同一张量上继续
                     // (SparseBaseBEVBackbone 逐 block 取 stage 输出后稀疏块仍串接).
+                    // 量化档: net_cap 为逻辑元素容量 (与 f32/u8/16 位同口径)
                     u32_t oh = (sp->h != 0u) ? sp->h : out->h;
                     u32_t ow = (sp->w != 0u) ? sp->w : out->w;
+                    u64_t capElems = net_cap(out);
 
                     if ((in0->w != 1u) || (in0->h > ctx->sparseRows) || (out->data == NULL) ||
-                        (oh == 0u) || (ow == 0u) ||
-                        ((u64_t)in0->c * oh * ow > net_cap(out)))
+                        (oh == 0u) || (ow == 0u) || (quant != 0u && out->dtype != in0->dtype) ||
+                        ((u64_t)in0->c * oh * ow > capElems))
                     {
                         ok = FALSE;
                         break;
@@ -527,23 +573,40 @@ u8_t nnc_net_run(Nnc_Ctx_t* ctx)
                     out->h = oh;
                     out->w = ow;
                     out->c = in0->c;
-                    ok = nnc_sparse_to_dense(ctx, in0->data, coords, num, out);
+                    // 量化档: dtype 保持 (u8 稀疏 ↔ u8 稠密), 空格写输出 zp; f32 路径零改动
+                    ok = (quant != 0u) ? nnc_sparse_to_dense_quant(ctx, in0->data, coords, num,
+                                                                   out)
+                                       : nnc_sparse_to_dense(ctx, in0->data, coords, num, out);
+                    if ((ok != FALSE) && (quant != 0u))
+                    {
+                        out->scale = in0->scale;
+                    }
                 }
                 else
                 {
-                    // 稠密 → 稀疏: 形状 {c=in->c, num, 1} 由 net_run 回写
-                    if ((out->data == NULL) ||
-                        ((u64_t)num * (u64_t)in0->c > net_cap(out)))
+                    // 稠密 → 稀疏: 形状 {c=in->c, num, 1} 由 net_run 回写; 量化档同容量口径
+                    u64_t capElems = net_cap(out);
+
+                    if ((out->data == NULL) || ((quant != 0u) && (out->dtype != in0->dtype)) ||
+                        ((u64_t)num * (u64_t)in0->c > capElems))
                     {
                         ok = FALSE;
                         break;
                     }
-                    ok = nnc_sparse_from_dense(ctx, in0, coords, num, out->data);
+                    // 量化档: dtype 保持
+                    ok = (quant != 0u) ? nnc_sparse_from_dense_quant(ctx, in0, coords, num,
+                                                                     (void*)out->data)
+                                       : nnc_sparse_from_dense(ctx, in0, coords, num, out->data);
                     if (ok != FALSE)
                     {
                         out->c = in0->c;
                         out->h = num;
                         out->w = 1u;
+                        if (quant != 0u)
+                        {
+                            out->scale = in0->scale;
+                            out->zeroPoint = in0->zeroPoint;
+                        }
                         ctx->sparseHasCoord = 1u;
                         ctx->sparseNum = num;
                     }

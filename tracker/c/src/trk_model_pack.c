@@ -40,6 +40,106 @@ static u8_t pkD(const char* s, f64_t* out)
     return ((errno == 0) && (end != s) && (*end == '\0') && isfinite(*out)) ? TRUE : FALSE;
 }
 
+static u8_t pkS(const char* s, s32_t* out)
+{
+    char* end;
+    long long v;
+
+    if ((s == NULL) || (*s == '+'))
+    {
+        return FALSE;
+    }
+    errno = 0;
+    v = strtoll(s, &end, 10);
+    if ((errno != 0) || (end == s) || (*end != '\0') || (v < (long long)S32_MIN) ||
+        (v > (long long)S32_MAX))
+    {
+        return FALSE;
+    }
+    *out = (s32_t)v;
+    return TRUE;
+}
+
+// 量化档 token (qtensor/slayer_q): u8=0, s8=1, u16=2, s16=3 (Nnc_QDType_t)
+static u32_t pkQTypeCode(const char* s)
+{
+    if (strcmp(s, "u8") == 0)
+    {
+        return 0u;
+    }
+    if (strcmp(s, "s8") == 0)
+    {
+        return 1u;
+    }
+    if (strcmp(s, "u16") == 0)
+    {
+        return 2u;
+    }
+    if (strcmp(s, "s16") == 0)
+    {
+        return 3u;
+    }
+    return 99u;
+}
+
+static u32_t pkQBytes(u32_t qtype)
+{
+    return (qtype >= 2u) ? 2u : 1u;
+}
+
+static s32_t pkQMin(u32_t qtype)
+{
+    if (qtype == 1u)
+    {
+        return (s32_t)S8_MIN;
+    }
+    if (qtype == 3u)
+    {
+        return (s32_t)S16_MIN;
+    }
+    return 0;
+}
+
+static s32_t pkQMax(u32_t qtype)
+{
+    if (qtype == 1u)
+    {
+        return (s32_t)S8_MAX;
+    }
+    if (qtype == 2u)
+    {
+        return (s32_t)U16_MAX;
+    }
+    if (qtype == 3u)
+    {
+        return (s32_t)S16_MAX;
+    }
+    return (s32_t)U8_MAX;
+}
+
+// qseg/slayer_q 引用 seg 的 dtype 码 (与 v2 seg2 DTYPES 同源): s8=2, s32=3, u32=4
+static u32_t pkSegDTypeToken(const char* s)
+{
+    if (strcmp(s, "s8") == 0)
+    {
+        return 2u;
+    }
+    if (strcmp(s, "s32") == 0)
+    {
+        return 3u;
+    }
+    if (strcmp(s, "u32") == 0)
+    {
+        return 4u;
+    }
+    return 99u;
+}
+
+static u32_t pkSegElem(u32_t dtype)
+{
+    return (dtype == 2u) ? 1u : 4u;
+}
+
 static u32_t pkTokens(char* line, char** t)
 {
     char* save = NULL;
@@ -199,9 +299,89 @@ static u8_t pkParseCfg(const char* path, Trk_ModelPack_t* p)
         else if ((strcmp(t[0], "qlayer") == 0) && n == 6u && pkNums(t, 1u, 5u, v))
         {
             Trk_QuantLayer_t* q;
-            if (p->version != 2u || v[0] >= TRK_PACK_MAX_LAYERS || p->quant[v[0]].present) break;
+            if (v[0] >= TRK_PACK_MAX_LAYERS || p->quant[v[0]].present) break;
             q = &p->quant[v[0]];
             q->present=1u; q->axis=v[1]; q->multiplier=v[2]; q->shift=v[3]; q->scales=v[4];
+            if (p->version != 2u)
+            {
+                p->extended = 1u;
+            }
+            ok = TRUE;
+        }
+        else if ((strcmp(t[0], "qseg") == 0) && (n == 5u) && pkU(t[1], &v[0], 10) &&
+                 pkU(t[2], &v[1], 10) && pkU(t[3], &v[2], 10))
+        {
+            u32_t sd = pkSegDTypeToken(t[4]);
+
+            if ((p->version == 2u) || (v[0] >= TRK_PACK_MAX_SEGS) || segSeen[v[0]] ||
+                (v[2] == 0u) || (sd < 2u) || (sd > 4u) ||
+                ((u64_t)v[1] + (u64_t)v[2] * pkSegElem(sd) > 0xFFFFFFFFull))
+            {
+                break;
+            }
+            p->segs[v[0]].off = v[1];
+            p->segs[v[0]].cnt = v[2];
+            p->segs[v[0]].dtype = sd;
+            p->segs[v[0]].bytes = v[2] * pkSegElem(sd);
+            segSeen[v[0]] = 1u;
+            if (p->nSegs <= v[0])
+            {
+                p->nSegs = v[0] + 1u;
+            }
+            p->extended = 1u;
+            ok = TRUE;
+        }
+        else if ((strcmp(t[0], "qtensor") == 0) && (n == 9u) && pkU(t[1], &v[0], 10) &&
+                 pkU(t[3], &v[1], 10) && pkU(t[4], &v[2], 10) && pkU(t[5], &v[3], 10) &&
+                 pkU(t[6], &v[4], 10) && pkU(t[7], &v[5], 16))
+        {
+            Trk_TensorDesc_t* b;
+            s32_t zp = 0;
+            u32_t qt = pkQTypeCode(t[2]);
+
+            if ((p->version == 2u) || (v[0] >= TRK_PACK_MAX_BUFS) || p->tensors[v[0]].present ||
+                (qt > 3u) || !pkS(t[8], &zp) || !v[1] || !v[2] || !v[3] || !v[4] ||
+                ((u64_t)v[1] * v[2] * v[3] > (u64_t)v[4]) || (v[4] > 16777216u) ||
+                ((u64_t)v[1] * v[2] * v[3] * pkQBytes(qt) > 0xFFFFFFFFull) ||
+                (zp < pkQMin(qt)) || (zp > pkQMax(qt)))
+            {
+                break;
+            }
+            b = &p->tensors[v[0]];
+            b->present = 1u;
+            b->u16 = 0u;
+            b->dtype = 1u;
+            b->qtype = qt;
+            b->c = v[1];
+            b->h = v[2];
+            b->w = v[3];
+            b->cap = v[4];
+            b->bytes = v[1] * v[2] * v[3] * pkQBytes(qt);
+            b->offset = 0u;
+            b->first = 0u;
+            b->last = 0u;
+            b->scaleBits = v[5];
+            b->zeroPoint = (u32_t)zp;
+            p->nTensors++;
+            p->extended = 1u;
+            ok = TRUE;
+        }
+        else if ((strcmp(t[0], "slayer_q") == 0) && (n == 6u) && pkU(t[1], &v[0], 10) &&
+                 pkU(t[3], &v[1], 10) && pkU(t[4], &v[2], 10) && pkU(t[5], &v[3], 10))
+        {
+            u32_t qt = pkQTypeCode(t[2]);
+
+            if ((p->version == 2u) || (v[0] >= p->nSparse) || (qt > 3u) ||
+                p->sparse[v[0]].hasQ)
+            {
+                break;
+            }
+            p->sparse[v[0]].hasQ = 1u;
+            p->sparse[v[0]].qtype = qt;
+            p->sparse[v[0]].multSeg = v[1];
+            p->sparse[v[0]].shiftSeg = v[2];
+            p->sparse[v[0]].scalesSeg = v[3];
+            p->extended = 1u;
             ok = TRUE;
         }
         else if ((strcmp(t[0], "qconcat") == 0) && (n >= 4u) && (n <= 8u) && ((n % 2u) == 0u))
@@ -254,8 +434,14 @@ static u8_t pkParseCfg(const char* path, Trk_ModelPack_t* p)
             {
                 break;
             }
+            if (v[2] > (UINT_MAX / 4u))
+            {
+                break;
+            }
             p->segs[v[0]].off = v[1];
             p->segs[v[0]].cnt = v[2];
+            p->segs[v[0]].dtype = 0u;
+            p->segs[v[0]].bytes = v[2] * 4u;
             segSeen[v[0]] = 1u;
             if (p->nSegs <= v[0])
             {
@@ -381,12 +567,38 @@ static u8_t pkParseCfg(const char* path, Trk_ModelPack_t* p)
         }
         else if ((strcmp(t[0], "input") == 0) && (n == 3u) && pkU(t[1], &v[0], 10))
         {
-            if ((v[0] >= TRK_PACK_MAX_BUFS) || p->input[v[0]] ||
-                ((strcmp(t[2], "f32") != 0) && (strcmp(t[2], "u16") != 0)))
+            if ((v[0] >= TRK_PACK_MAX_BUFS) || p->input[v[0]])
             {
                 break;
             }
-            p->input[v[0]] = (u8_t)(strcmp(t[2], "u16") == 0 ? 2u : 1u);
+            if (strcmp(t[2], "f32") == 0)
+            {
+                p->input[v[0]] = 1u;
+            }
+            else if (strcmp(t[2], "u16") == 0)
+            {
+                p->input[v[0]] = 2u;
+            }
+            else if ((p->version != 2u) && (strcmp(t[2], "u8") == 0))
+            {
+                p->input[v[0]] = 3u;
+            }
+            else if ((p->version != 2u) && (strcmp(t[2], "s8") == 0))
+            {
+                p->input[v[0]] = 4u;
+            }
+            else if ((p->version != 2u) && (strcmp(t[2], "u16q") == 0))
+            {
+                p->input[v[0]] = 5u;
+            }
+            else if ((p->version != 2u) && (strcmp(t[2], "s16") == 0))
+            {
+                p->input[v[0]] = 6u;
+            }
+            else
+            {
+                break;
+            }
             p->nInputs++;
             p->extended = 1u;
             ok = TRUE;
@@ -676,7 +888,21 @@ static u8_t pkMetaEq(const Trk_ModelPack_t* p, const char* key, u32_t want, u8_t
 
 static u8_t pkSeg(const Trk_ModelPack_t* p, u32_t s, u64_t want)
 {
-    return ((s < p->nSegs) && (want <= UINT_MAX) && (p->segs[s].cnt == want)) ? TRUE : FALSE;
+    return ((s < p->nSegs) && (p->segs[s].dtype == 0u) && (want <= UINT_MAX) &&
+            (p->segs[s].cnt == want))
+               ? TRUE
+               : FALSE;
+}
+
+// 量化段引用: dtype 码与元素数匹配且字节区间在 weights 内 (v1 qseg 与 v2 seg2 同口径)
+static u8_t pkQSeg(const Trk_ModelPack_t* p, u32_t s, u32_t dtype, u64_t want)
+{
+    return ((s < p->nSegs) && (p->segs[s].dtype == dtype) && (want <= UINT_MAX) &&
+            (p->segs[s].cnt == want) &&
+            ((u64_t)p->segs[s].off + (u64_t)p->segs[s].cnt * pkSegElem(dtype) <=
+             (u64_t)p->weightsBytes))
+               ? TRUE
+               : FALSE;
 }
 
 // SHA256 只校验离线权重完整性, 不修改文件也不把 hash 当签名
@@ -1152,18 +1378,40 @@ static u8_t pkValidate(Trk_ModelPack_t* p)
     }
     for (i = 0u; i < p->nSegs; i++)
     {
-        if ((u64_t)p->segs[i].off + p->segs[i].cnt > p->weightNum)
+        const Trk_SegDesc_t* s = &p->segs[i];
+        u64_t lo, hi;
+
+        if (s->dtype == 0u)
+        {
+            lo = (u64_t)s->off * 4u;
+            hi = lo + (u64_t)s->cnt * 4u;
+            if (endWeights < s->off + s->cnt)
+            {
+                endWeights = s->off + s->cnt;
+            }
+        }
+        else
+        {
+            if ((s->dtype < 2u) || (s->dtype > 4u) ||
+                (s->bytes != s->cnt * pkSegElem(s->dtype)))
+            {
+                return FALSE;
+            }
+            lo = s->off;
+            hi = lo + (u64_t)s->cnt * pkSegElem(s->dtype);
+        }
+        if (hi > (u64_t)p->weightsBytes)
         {
             return FALSE;
         }
-        if (endWeights < p->segs[i].off + p->segs[i].cnt)
-        {
-            endWeights = p->segs[i].off + p->segs[i].cnt;
-        }
         for (j = 0u; j < i; j++)
         {
-            if ((p->segs[i].off < (u64_t)p->segs[j].off + p->segs[j].cnt) &&
-                (p->segs[j].off < (u64_t)p->segs[i].off + p->segs[i].cnt))
+            const Trk_SegDesc_t* o = &p->segs[j];
+            u64_t olo = (o->dtype == 0u) ? ((u64_t)o->off * 4u) : (u64_t)o->off;
+            u64_t ohi = (o->dtype == 0u) ? (olo + (u64_t)o->cnt * 4u)
+                                         : (olo + (u64_t)o->cnt * pkSegElem(o->dtype));
+
+            if ((lo < ohi) && (olo < hi))
             {
                 return FALSE;
             }
@@ -1176,9 +1424,69 @@ static u8_t pkValidate(Trk_ModelPack_t* p)
     for (i = 0u; i < p->nLayers; i++)
     {
         const Trk_LayerDesc_t* l = &p->layers[i];
+        const Trk_QuantLayer_t* q = &p->quant[i];
+
         if (!l->cin || !l->cout || (l->k > 4u) || (l->s > 4u) || (l->cin > NNC_IM2COL_CIN_MAX) ||
-            (l->cout > NNC_CONV_COUT_MAX) || !pkSeg(p, l->wSeg, (u64_t)l->cin * l->cout * l->k * l->k) ||
-            !pkSeg(p, l->bSeg, l->cout) || (l->prepad > 1u) || (l->pad > 1u) || (l->prepad + l->pad > 1u))
+            (l->cout > NNC_CONV_COUT_MAX) || (l->prepad > 1u) || (l->pad > 1u) ||
+            (l->prepad + l->pad > 1u))
+        {
+            return FALSE;
+        }
+        if (q->present)
+        {
+            const Trk_TensorDesc_t* ti;
+            const Trk_TensorDesc_t* to;
+            const int32_t* mult;
+            const uint32_t* shift;
+            const f32_t* scales;
+            u64_t kbound;
+
+            if ((p->version == 2u) || (l->bufIn >= TRK_PACK_MAX_BUFS) ||
+                (l->bufOut >= TRK_PACK_MAX_BUFS) ||
+                ((l->op != TRK_OP_CONV2D) && (l->op != TRK_OP_CONVTRANSPOSE2D)) ||
+                !pkQSeg(p, l->wSeg, 2u, (u64_t)l->cin * l->cout * l->k * l->k) ||
+                !pkQSeg(p, l->bSeg, 3u, l->cout) ||
+                !pkQSeg(p, q->multiplier, 3u, l->cout) ||
+                !pkQSeg(p, q->shift, 4u, l->cout) || !pkSeg(p, q->scales, l->cout) ||
+                (q->axis != (l->op == TRK_OP_CONVTRANSPOSE2D ? 1u : 0u)))
+            {
+                return FALSE;
+            }
+            ti = &p->tensors[l->bufIn];
+            to = &p->tensors[l->bufOut];
+            mult = (const int32_t*)(const void*)((const u8_t*)p->weights + p->segs[q->multiplier].off);
+            shift = (const uint32_t*)(const void*)((const u8_t*)p->weights + p->segs[q->shift].off);
+            scales = &p->weights[p->segs[q->scales].off];
+            kbound = (l->op == TRK_OP_CONVTRANSPOSE2D) ? (u64_t)l->cin
+                                                       : ((u64_t)l->cin * l->k * l->k);
+            if (!ti->present || !to->present || (ti->dtype != 1u) || (to->dtype != 1u) ||
+                (ti->qtype != to->qtype) || (ti->qtype > 3u) ||
+                ((s32_t)ti->zeroPoint < pkQMin(ti->qtype)) ||
+                ((s32_t)ti->zeroPoint > pkQMax(ti->qtype)) ||
+                ((s32_t)to->zeroPoint < pkQMin(to->qtype)) ||
+                ((s32_t)to->zeroPoint > pkQMax(to->qtype)))
+            {
+                return FALSE;
+            }
+            for (j = 0u; j < l->cout; j++)
+            {
+                const int32_t* bias =
+                    (const int32_t*)(const void*)((const u8_t*)p->weights + p->segs[l->bSeg].off);
+                u64_t ab = bias[j] < 0 ? (u64_t)(-(s64_t)bias[j]) : (u64_t)bias[j];
+                u32_t lo = (u32_t)pkQMin(ti->qtype);
+                u32_t hi = (u32_t)pkQMax(ti->qtype);
+                u32_t zp = (u32_t)ti->zeroPoint;
+                u32_t ax = ((hi - zp) > (zp - lo)) ? (hi - zp) : (zp - lo);
+
+                if (!isfinite(scales[j]) || (scales[j] <= 0.f) || (mult[j] < 1) ||
+                    (shift[j] > 62u) || (ab + kbound * ax * 128u > INT_MAX))
+                {
+                    return FALSE;
+                }
+            }
+        }
+        else if (!pkSeg(p, l->wSeg, (u64_t)l->cin * l->cout * l->k * l->k) ||
+                 !pkSeg(p, l->bSeg, l->cout))
         {
             return FALSE;
         }
@@ -1267,9 +1575,37 @@ static u8_t pkValidate(Trk_ModelPack_t* p)
             {
                 return FALSE;
             }
-            if (p->input[i] && (p->input[i] != (t->u16 ? 2u : 1u)))
+            if (t->present && (t->dtype == 1u))
+            {
+                f32_t sc;
+
+                if (t->u16 || (t->qtype > 3u) ||
+                    ((u64_t)t->c * t->h * t->w * pkQBytes(t->qtype) != (u64_t)t->bytes))
+                {
+                    return FALSE;
+                }
+                memcpy(&sc, &t->scaleBits, 4u);
+                if (!isfinite(sc) || (sc <= 0.f) ||
+                    ((s32_t)t->zeroPoint < pkQMin(t->qtype)) ||
+                    ((s32_t)t->zeroPoint > pkQMax(t->qtype)))
+                {
+                    return FALSE;
+                }
+            }
+            else if (t->present && (t->dtype != 0u))
             {
                 return FALSE;
+            }
+            if (p->input[i])
+            {
+                u32_t kind = t->present
+                                 ? (t->u16 ? 2u : ((t->dtype == 1u) ? (3u + t->qtype) : 1u))
+                                 : 0u;
+
+                if (p->input[i] != kind)
+                {
+                    return FALSE;
+                }
             }
             if (c->present)
             {
@@ -1306,14 +1642,68 @@ static u8_t pkValidate(Trk_ModelPack_t* p)
         {
             return FALSE;
         }
-        if (s->op <= TRK_OP_SPARSE_STRIDED)
+        if (s->hasQ)
         {
-            if ((s->k != 3u) || (s->pad != 1u) || (s->s != (s->op == TRK_OP_SPARSE_SUBM ? 1u : 2u)) ||
-                (s->subm != (s->op == TRK_OP_SPARSE_SUBM ? 1u : 0u)) ||
-                !pkSeg(p, s->wSeg, (u64_t)s->cin * s->cout * 9u) || !pkSeg(p, s->bSeg, s->cout))
+            const int32_t* mult;
+            const uint32_t* shift;
+            const f32_t* scales;
+            const int32_t* bias;
+            const Trk_TensorDesc_t* ti = &p->tensors[s->bufIn];
+            const Trk_TensorDesc_t* to = &p->tensors[s->bufOut];
+            u64_t kbound = (u64_t)s->cin * 9u;
+
+            if ((s->op != TRK_OP_SPARSE_SUBM) && (s->op != TRK_OP_SPARSE_STRIDED))
             {
                 return FALSE;
             }
+            if ((s->qtype > 3u) || (s->bufIn >= TRK_PACK_MAX_BUFS) ||
+                (s->bufOut >= TRK_PACK_MAX_BUFS) || !ti->present || !to->present ||
+                (ti->dtype != 1u) || (to->dtype != 1u) || (ti->qtype != s->qtype) ||
+                (to->qtype != s->qtype) ||
+                !pkQSeg(p, s->wSeg, 2u, (u64_t)s->cin * s->cout * 9u) ||
+                !pkQSeg(p, s->bSeg, 3u, s->cout) || !pkQSeg(p, s->multSeg, 3u, s->cout) ||
+                !pkQSeg(p, s->shiftSeg, 4u, s->cout) || !pkSeg(p, s->scalesSeg, s->cout))
+            {
+                return FALSE;
+            }
+            mult = (const int32_t*)(const void*)((const u8_t*)p->weights + p->segs[s->multSeg].off);
+            shift = (const uint32_t*)(const void*)((const u8_t*)p->weights + p->segs[s->shiftSeg].off);
+            scales = &p->weights[p->segs[s->scalesSeg].off];
+            bias = (const int32_t*)(const void*)((const u8_t*)p->weights + p->segs[s->bSeg].off);
+            for (j = 0u; j < s->cout; j++)
+            {
+                u64_t ab = bias[j] < 0 ? (u64_t)(-(s64_t)bias[j]) : (u64_t)bias[j];
+                u32_t lo = (u32_t)pkQMin(s->qtype);
+                u32_t hi = (u32_t)pkQMax(s->qtype);
+                u32_t zp = (u32_t)ti->zeroPoint;
+                u32_t ax = ((hi - zp) > (zp - lo)) ? (hi - zp) : (zp - lo);
+
+                if ((mult[j] < 1) || (shift[j] > 62u) || !isfinite(scales[j]) ||
+                    (scales[j] <= 0.f) || (ab + kbound * ax * 128u > INT_MAX))
+                {
+                    return FALSE;
+                }
+            }
+        }
+        if (s->op <= TRK_OP_SPARSE_STRIDED)
+        {
+            if ((s->k != 3u) || (s->pad != 1u) || (s->s != (s->op == TRK_OP_SPARSE_SUBM ? 1u : 2u)) ||
+                (s->subm != (s->op == TRK_OP_SPARSE_SUBM ? 1u : 0u)))
+            {
+                return FALSE;
+            }
+            if (!s->hasQ)
+            {
+                if (!pkSeg(p, s->wSeg, (u64_t)s->cin * s->cout * 9u) ||
+                    !pkSeg(p, s->bSeg, s->cout))
+                {
+                    return FALSE;
+                }
+            }
+        }
+        else if (s->hasQ)
+        {
+            return FALSE;
         }
     }
     for (i = 0u; i < p->nOps; i++)
@@ -1376,6 +1766,16 @@ static u8_t pkValidate(Trk_ModelPack_t* p)
             {
                 return FALSE;
             }
+            if (p->extended)
+            {
+                u32_t inQ = (e->in[0] < TRK_PACK_MAX_BUFS && p->tensors[e->in[0]].dtype == 1u) ? 1u : 0u;
+                u32_t outQ = (e->out < TRK_PACK_MAX_BUFS && p->tensors[e->out].dtype == 1u) ? 1u : 0u;
+
+                if ((inQ != outQ) || (inQ != (p->quant[e->param].present ? 1u : 0u)))
+                {
+                    return FALSE;
+                }
+            }
         }
         else if ((e->op >= TRK_OP_SPARSE_SUBM) && (e->op <= TRK_OP_SPARSE_FROM_DENSE))
         {
@@ -1401,6 +1801,20 @@ static u8_t pkValidate(Trk_ModelPack_t* p)
                 (!p->pillar.present || (s->op != TRK_OP_SPARSE_SUBM && s->op != TRK_OP_SPARSE_STRIDED)))
             {
                 return FALSE;
+            }
+            if (p->extended)
+            {
+                u32_t inQ = (e->in[0] < TRK_PACK_MAX_BUFS && p->tensors[e->in[0]].dtype == 1u) ? 1u : 0u;
+                u32_t outQ = (e->out < TRK_PACK_MAX_BUFS && p->tensors[e->out].dtype == 1u) ? 1u : 0u;
+                u32_t convQ = (s->op <= TRK_OP_SPARSE_STRIDED) ? (s->hasQ ? 1u : 0u) : inQ;
+
+                if ((inQ != outQ) || (inQ != convQ) ||
+                    ((inQ != 0u) && ((e->in[0] >= TRK_PACK_MAX_BUFS) ||
+                                     (e->out >= TRK_PACK_MAX_BUFS) ||
+                                     (p->tensors[e->in[0]].qtype != p->tensors[e->out].qtype))))
+                {
+                    return FALSE;
+                }
             }
         }
         else if ((e->op == TRK_OP_VFE) || (e->op == TRK_OP_ATTENTION))
@@ -1459,6 +1873,25 @@ static u8_t pkValidate(Trk_ModelPack_t* p)
         else if ((e->op != TRK_OP_SCATTER) && (e->op != TRK_OP_ADD) && (e->op != TRK_OP_CONCAT))
         {
             return FALSE;
+        }
+        if (p->extended && ((e->op == TRK_OP_SCATTER) || (e->op == TRK_OP_ADD) ||
+                            (e->op == TRK_OP_CONCAT)))
+        {
+            for (j = 0u; j < 3u; j++)
+            {
+                u32_t b = e->in[j];
+
+                if ((b < TRK_PACK_MAX_BUFS) && ((b != 255u) && (b != 254u)) &&
+                    p->tensors[b].present && (p->tensors[b].dtype == 1u) && (p->version != 2u))
+                {
+                    return FALSE;   // v1 扩展包量化仅支持 conv/稀疏链, concat/add/scatter 仍 f32
+                }
+            }
+            if ((e->out < TRK_PACK_MAX_BUFS) && p->tensors[e->out].present &&
+                (p->tensors[e->out].dtype == 1u) && (p->version != 2u))
+            {
+                return FALSE;
+            }
         }
         if (p->extended)
         {
@@ -1784,6 +2217,32 @@ static u8_t pkValidate(Trk_ModelPack_t* p)
             if (p->output[i] && !live[i])
             {
                 return FALSE;
+            }
+        }
+    }
+    if (p->extended)
+    {
+        for (i = 0u; i < p->nLayers; i++)
+        {
+            if (p->quant[i].present)
+            {
+                f64_t v;
+                u32_t pos, ch, red;
+
+                if (!Trk_ModelPackGet(p, "qws_positions", 0u, &v) || v < 1. || v > 256. ||
+                    !Trk_ModelPackGet(p, "qws_channels", 0u, &v) || v < 1. || v > 64. ||
+                    !Trk_ModelPackGet(p, "qws_reduction", 0u, &v) || v < 1. || v > 256.)
+                {
+                    return FALSE;
+                }
+                (void)Trk_ModelPackGet(p, "qws_positions", 0u, &v); pos = (u32_t)v;
+                (void)Trk_ModelPackGet(p, "qws_channels", 0u, &v);  ch = (u32_t)v;
+                (void)Trk_ModelPackGet(p, "qws_reduction", 0u, &v); red = (u32_t)v;
+                if (!nnc_qworkspace_bytes(pos, ch, red))
+                {
+                    return FALSE;
+                }
+                break;
             }
         }
     }

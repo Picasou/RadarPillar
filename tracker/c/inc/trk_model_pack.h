@@ -99,6 +99,8 @@ typedef struct
     char name[TRK_PACK_KEY_MAX];
     u32_t op, k, s, pad, relu, subm, cin, cout, gridH, gridW;
     u32_t bufIn, bufCoord, bufOut, wSeg, bSeg;
+    // v1 扩展包量化稀疏层 (slayer_q 行): 0=无量化; qtype 取 Nnc_QDType_t (0u8/1s8/2u16/3s16)
+    u32_t hasQ, qtype, multSeg, shiftSeg, scalesSeg;
 } Trk_SparseDesc_t;
 
 typedef struct
@@ -106,6 +108,9 @@ typedef struct
     u32_t c, h, w, cap;
     u8_t present, u16;
     u32_t dtype, bytes, offset, first, last, scaleBits, zeroPoint;
+    // v1 扩展包 qtensor 行: dtype==1 时 qtype 取 Nnc_QDType_t (0u8/1s8/2u16/3s16);
+    // zeroPoint 以无符号存负值补码, 使用时转 s32
+    u32_t qtype;
 } Trk_TensorDesc_t;
 
 typedef struct

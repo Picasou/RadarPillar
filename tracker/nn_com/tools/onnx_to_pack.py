@@ -1954,6 +1954,9 @@ def main(argv=None):
     ap.add_argument('--meta', action='append', default=[], help='key=v1[,v2...]')
     ap.add_argument('--report-json', default=None)
     ap.add_argument('--quant-manifest', default=None, help='冻结 PTQ manifest，生成 typed v2')
+    ap.add_argument('--int-sparse-spec', default=None,
+                    help='v1 扩展整型稀疏量化 spec JSON (稀疏/稠密量化链, 见 int_sparse_pack.py)')
+    ap.add_argument('--int-sparse-dtype', default=None, choices=('u8', 's8', 'u16', 's16'))
     args = ap.parse_args(argv)
     if onnx is None:
         raise SystemExit('需要 onnx 包: /home/admin/anaconda3/bin/python -m pip install onnx')
@@ -1983,6 +1986,13 @@ def main(argv=None):
     if args.quant_manifest:
         from quant_pack import write_quant_pack
         report = write_quant_pack(conv, args.quant_manifest, args.out)
+    elif args.int_sparse_spec:
+        from int_sparse_pack import build_from_conversion
+        spec = json.loads(Path(args.int_sparse_spec).read_text())
+        conv.assign_buffers()
+        report = build_from_conversion(
+            conv, spec, args.out,
+            dtype=args.int_sparse_dtype or spec.get('dtype', 'u8'), name=args.name)
     else:
         conv.assign_buffers()
         report = conv.write(args.out, time.time() - t0, meta)
