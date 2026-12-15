@@ -1,6 +1,7 @@
 """FREESPACE bin 读取与热图栅格化(item71 阶段 0)。
 
-bin 布局: 8B 头 4×u16 (len, ?, n_lines, ?) + n×14B 点 (u16 id + f32 x/y/z)。
+bin 布局: 8B 头 4×u16 (len, ?, n_lines, ?) + n×14B 点 (u16 id + f32 x/y/z);
+点记录等价于 '<BBfff' (line_id u8, seq u8, x/y/z f32): id 低 8 位为 line_id、高 8 位为 seq。
 栅格化规则与 fs548_prepare.py(Fix 1 版)逐位一致:
   - 折线加密步长 ≤0.5 m; 中心格 1.0 + 四邻格 0.5; valid 按"线覆盖的列"整列置 1
   - clip_y=False: |y|>20 的加密点丢弃不堆边行; 整条在 ROI 外的线为空
@@ -25,7 +26,8 @@ def read_freespace_bin(path):
     """
     FREESPACE/<id>.bin → [(x, y), ...] 按 id 分组还原折线(每条线一条)
 
-    点 id 高 8 位是线号、低 8 位是线内序号(实测: 0,256,512=线0; 1,257,513=线1)。
+    点 id 低 8 位是 line_id、高 8 位是线内 seq(实测: 0,256,512=线0; 1,257,513=线1),
+    与 Code/core/dataset_prepare/freespace.py 的 POINT_FORMAT '<BBfff' 一致。
     """
     data = path.read_bytes()
     if len(data) < FS_HEADER_SIZE:
@@ -35,7 +37,7 @@ def read_freespace_bin(path):
         return []
     lines = {}
     for pid, x, y in zip(pts['id'], pts['x'], pts['y']):
-        lines.setdefault(int(pid) >> 8, []).append((float(x), float(y)))
+        lines.setdefault(int(pid) & 0xFF, []).append((float(x), float(y)))
     return [lines[k] for k in sorted(lines)]
 
 
